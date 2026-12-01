@@ -44,12 +44,29 @@ jobs:
       - run: npm run build:lib
       - run: npm pack
 
-      - name: Create or update GitHub release with lib tarball
+      # The lib tarball above only holds dist/lib; the store builds come from here.
+      - run: npm install --no-save @rollup/rollup-linux-x64-gnu
+      - run: npm run build
+
+      - name: Package Chrome, Firefox, and source zips
+        run: |
+          VERSION=$(node -p 'require("./package.json").version')
+          find dist/chrome dist/firefox -type f \( -name '.*' -o -name '*.map' \) -delete
+          for TARGET in chrome firefox; do
+            test -f "dist/$TARGET/manifest.json"
+            (cd "dist/$TARGET" && zip -qrX "$GITHUB_WORKSPACE/loadster-extension-$VERSION-$TARGET.zip" .)
+          done
+          # Firefox Add-ons asks for the source of minified extensions.
+          git archive --format=zip -o "loadster-extension-$VERSION-source.zip" HEAD
+          unzip -l "loadster-extension-$VERSION-chrome.zip"
+          unzip -l "loadster-extension-$VERSION-firefox.zip"
+
+      - name: Create or update GitHub release with lib tarball and extension zips
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           if gh release view "$GITHUB_REF_NAME"; then
-            gh release upload "$GITHUB_REF_NAME" loadster-browser-extension-*.tgz --clobber
+            gh release upload "$GITHUB_REF_NAME" loadster-browser-extension-*.tgz loadster-extension-*.zip --clobber
           else
             PRERELEASE_FLAG=$([[ "$GITHUB_REF_NAME" == *"-"* ]] && echo "--prerelease" || echo "")
             # shellcheck disable=SC2086 # empty flag must expand to zero arguments
@@ -57,5 +74,6 @@ jobs:
               --title "$GITHUB_REF_NAME" \
               --generate-notes \
               $PRERELEASE_FLAG \
-              loadster-browser-extension-*.tgz
+              loadster-browser-extension-*.tgz \
+              loadster-extension-*.zip
           fi

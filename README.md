@@ -67,10 +67,11 @@ Pushing a `v*` tag triggers `.github/workflows/release.yml`, which:
 1. Verifies the tagged commit is reachable from `master` (stable tags only).
 2. Verifies the tag's base version matches `package.json` (fails fast on mismatch).
 3. Runs `npm ci` and `npm run build:lib`.
-4. Runs `npm pack` to produce `loadster-browser-extension-<version>.tgz`.
-5. Creates a GitHub Release and attaches the tarball with auto-generated notes.
+4. Runs `npm pack` to produce `loadster-browser-extension-<version>.tgz`. This holds only the lib (`dist/lib`), not the extension.
+5. Runs `npm run build` and zips each target with its `manifest.json` at the root: `loadster-extension-<version>-chrome.zip` and `loadster-extension-<version>-firefox.zip`, plus `loadster-extension-<version>-source.zip` for the Firefox Add-ons source review.
+6. Creates a GitHub Release, or updates the existing one, and attaches the tarball and the zips with auto-generated notes.
 
-The Chrome/Firefox extension zips are submitted to the WebStore separately. Keep their version in lockstep with the lib by always cutting both from the same `package.json` bump.
+Upload the Chrome zip from the release to the Chrome Web Store, and the Firefox zip to Firefox Add-ons (with the source zip when it asks for source code).
 
 ### Pre-release testing
 
