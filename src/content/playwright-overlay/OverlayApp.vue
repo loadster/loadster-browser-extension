@@ -42,7 +42,7 @@ const state = reactive<OverlayState>({ mode: 'record', hoveredRect: null, hovere
 
 const badgeLabel = computed(() => BADGE_LABELS[state.mode]);
 
-// The panel mounts only once the persisted state has arrived: useDraggable reads
+// The panel mounts only once the restore settles (see index.ts): useDraggable reads
 // store.initial.pos at setup, and a patch sent earlier would replace the persisted
 // event log with a partial one.
 const restored = ref(false);

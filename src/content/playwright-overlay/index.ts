@@ -1,6 +1,8 @@
 import OverlayApp from './OverlayApp.vue';
 import { mountShadowOverlay } from '../overlay-shared/shadowMount';
-import type { OverlayStateStore } from '../overlay-shared/persistence';
+import type { OverlayStateStore, PersistedOverlayState } from '../overlay-shared/persistence';
+
+const RESTORE_TIMEOUT_MS = 1000;
 
 window.__pw_initOverlay = function (injectedScript: any) {
   if (window.__pw_overlay_loaded) return;
@@ -22,15 +24,22 @@ window.__pw_initOverlay = function (injectedScript: any) {
 
   // Only the top frame shows the panel, so only it asks the background for the persisted
   // state. Without the binding there is nobody to answer; the overlay starts from defaults.
+  // An answer lost with a torn-down context would hold the panel back for good, so after
+  // RESTORE_TIMEOUT_MS the overlay starts from defaults and a late answer is ignored.
   const overlayStoreRestored = new Promise<void>((resolve) => {
     if (window !== window.top || !window.__pw_overlay_restore__) {
       resolve();
       return;
     }
-    window.__pw_restoreOverlayState = (state) => {
+    let settled = false;
+    const settle = (state: PersistedOverlayState) => {
+      if (settled) return;
+      settled = true;
       store.initial = state;
       resolve();
     };
+    window.__pw_restoreOverlayState = settle;
+    setTimeout(() => settle({}), RESTORE_TIMEOUT_MS);
     // CDP bindings take exactly one string argument.
     window.__pw_overlay_restore__('');
   });
