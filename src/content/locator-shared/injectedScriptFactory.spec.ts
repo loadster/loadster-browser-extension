@@ -22,7 +22,7 @@ beforeAll(async () => {
   generatorBundle = built.outputFiles[0].text;
   browser = await chromium.launch({ channel: 'chrome' });
   page = await browser.newPage();
-});
+}, 60_000);
 
 afterAll(() => browser?.close());
 
