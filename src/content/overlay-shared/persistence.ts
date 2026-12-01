@@ -33,6 +33,11 @@ export const OVERLAY_STATE_BINDING = '__pw_overlay_persist__';
  */
 export const OVERLAY_RESTORE_BINDING = '__pw_overlay_restore__';
 
+/** Keeps the last MAX_OVERLAY_EVENTS entries. */
+export function capOverlayEvents<T>(events: T[]): T[] {
+  return events.length > MAX_OVERLAY_EVENTS ? events.slice(-MAX_OVERLAY_EVENTS) : events;
+}
+
 /**
  * Merge a partial state update into the current persisted state.
  * Trims the events array to the last MAX_OVERLAY_EVENTS entries.
@@ -43,8 +48,6 @@ export function mergeOverlayState(
   partial: Partial<PersistedOverlayState>,
 ): PersistedOverlayState {
   const next: PersistedOverlayState = { ...current, ...partial };
-  if (next.events && next.events.length > MAX_OVERLAY_EVENTS) {
-    next.events = next.events.slice(-MAX_OVERLAY_EVENTS);
-  }
+  if (next.events) next.events = capOverlayEvents(next.events);
   return next;
 }

@@ -15,7 +15,7 @@ import OverlayPanel from '../overlay-shared/components/OverlayPanel.vue';
 import EventLog from '../overlay-shared/components/EventLog.vue';
 import type { ModeDef, RecordedEvent } from '../overlay-shared/types';
 import { stripInternalSelector } from '../overlay-shared/selector';
-import type { OverlayStateStore } from '../overlay-shared/persistence';
+import { capOverlayEvents, type OverlayStateStore } from '../overlay-shared/persistence';
 
 const MODES: ModeDef[] = [
   { id: 'record', label: 'Record' },
@@ -50,7 +50,7 @@ const recordedEvents = ref<RecordedEvent[]>([]);
 let eventId = 0;
 
 function appendEvent(action: string, selector: string): void {
-  recordedEvents.value.push({ id: ++eventId, action, selector: stripInternalSelector(selector) });
+  recordedEvents.value = capOverlayEvents([...recordedEvents.value, { id: ++eventId, action, selector: stripInternalSelector(selector) }]);
   if (restored.value) store.patch({ events: recordedEvents.value });
 }
 
@@ -59,7 +59,7 @@ storeRestored.then(() => {
   const recordedBeforeRestore = recordedEvents.value;
   const savedEvents = saved.events ?? [];
   eventId = savedEvents.length > 0 ? Math.max(...savedEvents.map((e) => e.id)) : 0;
-  recordedEvents.value = [...savedEvents, ...recordedBeforeRestore.map((e) => ({ ...e, id: ++eventId }))];
+  recordedEvents.value = capOverlayEvents([...savedEvents, ...recordedBeforeRestore.map((e) => ({ ...e, id: ++eventId }))]);
   if (saved.mode) state.mode = saved.mode as Mode;
   restored.value = true;
   if (recordedBeforeRestore.length > 0) store.patch({ events: recordedEvents.value });

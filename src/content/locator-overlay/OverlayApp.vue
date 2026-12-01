@@ -25,7 +25,7 @@ import { createSelectorGenerator } from '../locator-shared/injectedScriptFactory
 import { RecorderMessageType } from '../../../index';
 import { TEST_ID_ATTRIBUTE_NAME, dispatchUserAction, type GenerateSelector } from '../locator-shared/userAction';
 import { stripInternalSelector } from '../overlay-shared/selector';
-import type { OverlayStateStore } from '../overlay-shared/persistence';
+import { capOverlayEvents, type OverlayStateStore } from '../overlay-shared/persistence';
 
 const MODES: ModeDef[] = [
   { id: 'record', label: 'Record', hint: 'Hold Alt (Option ⌥) and click an element to record a hover' },
@@ -130,7 +130,7 @@ onMounted(() => {
       action: data.action ?? '?',
       selector: stripInternalSelector(data.rawSelector) || data.tagName?.toLowerCase() || '?',
     };
-    recordedEvents.value.push(entry);
+    recordedEvents.value = capOverlayEvents([...recordedEvents.value, entry]);
     store.patch({ events: recordedEvents.value });
   });
 
