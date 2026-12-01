@@ -5,3 +5,7 @@ src/generated/
 .idea
 .claude/settings.local.json
 .webextrc
+
+# Release artifacts
+loadster-browser-extension-*.tgz
+loadster-extension-*.zip
