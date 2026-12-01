@@ -58,7 +58,7 @@ USER_ACTION CustomEvent (action: 'hover') → port → background → dashboard
 | `src/content/locator-shared/selectorAdapter.ts` | `adaptSelector()` + `includeElementAttributes()`; Playwright selector string → `ElementLocatorSpec[]` |
 | `src/content/locator-shared/globals.d.ts` | MAIN-world window flag types (`loadsterLocatorRecorderLoaded`, `__loadster_generateLocator`) |
 | `src/content/overlay-shared/shadowMount.ts` | `mountShadowOverlay({ rootComponent, provides })` — shadow host + closed shadow root + Vue app; provides `'overlayHost'` |
-| `src/content/overlay-shared/persistence.ts` | `PersistedOverlayState`, `OverlayStateStore`, `mergeOverlayState()`, `MAX_OVERLAY_EVENTS`, `OVERLAY_STATE_BINDING`, `OVERLAY_RESTORE_BINDING` — see [Overlay State](#overlay-state) |
+| `src/content/overlay-shared/persistence.ts` | `PersistedOverlayState`, `OverlayStateStore`, `mergeOverlayState()`, `MAX_OVERLAY_EVENTS`, `capOverlayEvents()` (also applied in the page before each patch), `OVERLAY_STATE_BINDING`, `OVERLAY_RESTORE_BINDING` — see [Overlay State](#overlay-state) |
 | `src/content/overlay-shared/selector.ts` | `stripInternalSelector()` — raw Playwright selector → display text for the event log |
 | `src/content/overlay-shared/fonts.ts` | `fontFaceCSS` — Overpass @font-face rules (weights 300/400/600/800) |
 | `src/content/overlay-shared/styles.css` | All overlay styles: panel, logo, badge, toolbar, event log, highlight-box, `__ls_pulse__` keyframes |

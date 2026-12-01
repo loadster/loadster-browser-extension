@@ -169,7 +169,8 @@ window.__pw_initOverlay = function (injectedScript) {
     initial: {},
     patch(partial) { window.__pw_overlay_persist__?.(JSON.stringify(partial)); },
   };
-  // Top frame only: resolves when the background answers the restore request.
+  // Top frame only: resolves when the background answers the restore request,
+  // or with defaults ({}) after RESTORE_TIMEOUT_MS; a late answer is ignored.
   const overlayStoreRestored = new Promise<void>((resolve) => {
     window.__pw_restoreOverlayState = (state) => { store.initial = state; resolve(); };
     window.__pw_overlay_restore__('');
