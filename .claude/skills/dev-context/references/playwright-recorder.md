@@ -20,8 +20,9 @@ RecorderController
       ├── chrome.debugger.attach(tabId)
       ├── Runtime.addBinding(__pw_overlay_action__)   — action channel
       ├── Runtime.addBinding(__pw_overlay_persist__)  — overlay state channel
-      ├── Page.addScriptToEvaluateOnNewDocument(buildInjectionScript(overlayState))
-      ├── Runtime.evaluate(buildInjectionScript(overlayState)) — inject into current page
+      ├── Runtime.addBinding(__pw_overlay_restore__)  — overlay state request
+      ├── Page.addScriptToEvaluateOnNewDocument(INJECTION_SCRIPT)
+      ├── Runtime.evaluate(INJECTION_SCRIPT)          — inject into current page
       │
       │ Runtime.bindingCalled events
       ▼
@@ -36,7 +37,7 @@ RecorderController
 
 ### Playwright Overlay
 
-The script from `buildInjectionScript()` (in `RecorderController.ts`) instantiates `InjectedScript`, assigns it to `window.__pw_injectedScript`, then calls `window.__pw_initOverlay(injectedScript)` — the entry point defined in `playwright-overlay/index.ts`. The overlay renders a custom Vue UI and uses the `InjectedScript` instance for selector generation and emitting actions back to the controller via the CDP binding.
+`INJECTION_SCRIPT` (in `RecorderController.ts`) instantiates `InjectedScript`, assigns it to `window.__pw_injectedScript`, then calls `window.__pw_initOverlay(injectedScript)` — the entry point defined in `playwright-overlay/index.ts`. The overlay renders a custom Vue UI and uses the `InjectedScript` instance for selector generation and emitting actions back to the controller via the CDP binding.
 
 ## Key Files
 
@@ -47,7 +48,7 @@ The script from `buildInjectionScript()` (in `RecorderController.ts`) instantiat
 | `src/generated/playwright-codegen.js` | Pre-built ESM — `generateCode`, `JavaScriptLanguageGenerator`, `collapseActions`, `shouldMergeAction`, `asLocator` |
 | `src/generated/playwright-recorder-source.js` | Pre-built ESM — exports `injectedScriptSource`, `bindingsControllerSource`, `pollingRecorderSource` strings |
 | `src/generated/playwright-injected-ctor.js` | Pre-built ESM — exports `getInjectedScriptClass()`; used by `locator-shared/injectedScriptFactory.ts` |
-| `src/generated/overlayInjected.js` | Pre-built IIFE — Vue overlay bundle inlined by `buildInjectionScript()` |
+| `src/generated/overlayInjected.js` | Pre-built IIFE — Vue overlay bundle injected by `INJECTION_SCRIPT` |
 | `src/background/PlaywrightRecorder.ts` | Extension integration — creates RecorderController |
 | `src/background/playwright/RecorderController.ts` | CDP controller — attaches debugger, injects recorder, accumulates actions, generates code |
 | `src/content/playwright-overlay/index.ts` | Defines `window.__pw_initOverlay(injectedScript)` — mounts overlay via `mountShadowOverlay` |
@@ -58,18 +59,20 @@ Components and styles are shared with the BrowserRecorder overlay — see `src/c
 
 ## CDP Binding Protocol
 
-`RecorderController` registers two bindings:
+`RecorderController` registers three bindings:
 
 ```typescript
 const OVERLAY_BINDING = '__pw_overlay_action__';
 // from overlay-shared/persistence.ts
 const OVERLAY_STATE_BINDING = '__pw_overlay_persist__';
+const OVERLAY_RESTORE_BINDING = '__pw_overlay_restore__';
 ```
 
 | Binding | Direction | Payload |
 |---|---|---|
 | `__pw_overlay_action__` | Page → Background | JSON-serialised action object |
 | `__pw_overlay_persist__` | Page → Background | JSON-serialised `Partial<PersistedOverlayState>` |
+| `__pw_overlay_restore__` | Page → Background | Empty string — a request for the persisted state |
 
 Registered via `Runtime.addBinding`. The injected script calls `window.__pw_overlay_action__(payload)` fire-and-forget; the background receives `Runtime.bindingCalled`. Only `__pw_overlay_action__` payloads become recorded actions.
 
@@ -136,7 +139,7 @@ Uses `createRequire` to load playwright-core generated sources. Exports three na
 
 | Export | Consumed by |
 |---|---|
-| `injectedScriptSource` | `RecorderController.ts` — inlined by `buildInjectionScript()` |
+| `injectedScriptSource` | `RecorderController.ts` — inlined into `INJECTION_SCRIPT` |
 | `bindingsControllerSource` | Not currently used |
 | `pollingRecorderSource` | Not currently used |
 
@@ -156,19 +159,24 @@ After the `overlay-shared/` extraction, `playwright-overlay/` contains only thre
 
 ### `index.ts`
 
-Defines `window.__pw_initOverlay(injectedScript)` — called by the injection script after instantiating `InjectedScript`:
+Defines `window.__pw_initOverlay(injectedScript)` — called by `INJECTION_SCRIPT` after instantiating `InjectedScript`:
 
 ```typescript
 window.__pw_initOverlay = function (injectedScript) {
   if (window.__pw_overlay_loaded) return;
   window.__pw_overlay_loaded = true;
   const store: OverlayStateStore = {
-    initial: window.__pw_overlay_state ?? {},
+    initial: {},
     patch(partial) { window.__pw_overlay_persist__?.(JSON.stringify(partial)); },
   };
+  // Top frame only: resolves when the background answers the restore request.
+  const overlayStoreRestored = new Promise<void>((resolve) => {
+    window.__pw_restoreOverlayState = (state) => { store.initial = state; resolve(); };
+    window.__pw_overlay_restore__('');
+  });
   const { destroy } = mountShadowOverlay({
     rootComponent: OverlayApp,
-    provides: { injectedScript, overlayStore: store },
+    provides: { injectedScript, overlayStore: store, overlayStoreRestored },
   });
   window.__pw_destroyOverlay = () => { destroy(); window.__pw_overlay_loaded = false; };
 };
@@ -178,7 +186,7 @@ window.__pw_initOverlay = function (injectedScript) {
 
 ### `OverlayApp.vue`
 
-Injects `injectedScript` (from Vue `provide`) for selector generation, `overlayHost` (provided by `mountShadowOverlay`) for the `isSelf()` guard, and `overlayStore` for restoring and persisting mode and the event log.
+Injects `injectedScript` (from Vue `provide`) for selector generation, `overlayHost` (provided by `mountShadowOverlay`) for the `isSelf()` guard, and `overlayStore` + `overlayStoreRestored` for restoring and persisting mode and the event log. `OverlayPanel` renders only after `overlayStoreRestored` resolves; recording does not wait for it.
 
 **Modes** (`'record' | 'assertVisible' | 'assertText' | 'assertValue'`):
 
@@ -201,8 +209,8 @@ Declares `Mode` and all `window.__pw_*` flags:
 ```typescript
 type Mode = 'record' | 'assertVisible' | 'assertText' | 'assertValue';
 // Window: __pw_initOverlay, __pw_destroyOverlay, __pw_overlay_loaded,
-//         __pw_overlay_action__, __pw_overlay_state, __pw_overlay_persist__,
-//         __pw_injectedScript, __pw_recorder_loaded
+//         __pw_overlay_action__, __pw_overlay_persist__, __pw_overlay_restore__,
+//         __pw_restoreOverlayState, __pw_injectedScript, __pw_recorder_loaded
 ```
 
 ## PlaywrightRecorder.ts
@@ -237,23 +245,35 @@ chrome.scripting.executeScript({
 
 ### Injection Script
 
-`buildInjectionScript(overlayState)` returns a single IIFE that:
+`INJECTION_SCRIPT` is a single IIFE that:
 1. Guards via `window.__pw_recorder_loaded`.
-2. Sets `window.__pw_overlay_state` to the JSON-embedded `overlayState`.
-3. Instantiates `InjectedScript` by inlining `${injectedScriptSource}` (from Bundle B) and assigns `window.__pw_injectedScript = injectedScript`.
-4. Inlines `${overlaySource}` (the IIFE from `overlayInjected.js`) and calls `__pw_initOverlay(injectedScript)`.
+2. Instantiates `InjectedScript` by inlining `${injectedScriptSource}` (from Bundle B) and assigns `window.__pw_injectedScript = injectedScript`.
+3. Inlines `${overlaySource}` (the IIFE from `overlayInjected.js`) and calls `__pw_initOverlay(injectedScript)`.
 
 ### Overlay State
 
-`RecorderController` owns a `PersistedOverlayState` (mode, panel position, event log). On each `__pw_overlay_persist__` call it merges the patch with `mergeOverlayState()` and schedules `reregisterOnNewDocumentScript()` (500 ms debounce), which removes the registered on-new-document script and adds one built from the current state. A document created before the re-registration lands receives the previous state.
+`RecorderController` owns a `PersistedOverlayState` (mode, panel position, event log). On each `__pw_overlay_persist__` call it merges the patch with `mergeOverlayState()`.
+
+Each new top-frame document asks for the state:
+
+```
+playwright-overlay/index.ts    window.__pw_overlay_restore__('')
+      ▼ Runtime.bindingCalled { name, executionContextId }
+RecorderController             Runtime.evaluate(`window.__pw_restoreOverlayState?.(<state JSON>)`, contextId)
+      ▼
+playwright-overlay/index.ts    store.initial = state → overlayStoreRestored resolves
+OverlayApp.vue                 applies mode + events, then renders OverlayPanel (useDraggable reads store.initial.pos)
+```
+
+Events recorded before the answer arrives are appended after the restored ones; the overlay sends no `events` patch until then, because a patch replaces the whole persisted list.
 
 `PlaywrightRecorder.switchToTab()` passes `getOverlayState()` of the old controller to the new one, alongside the inherited actions.
 
 ### start()
 
-1. `chrome.debugger.attach`, `Runtime.enable`, `Runtime.addBinding` for `OVERLAY_BINDING` and `OVERLAY_STATE_BINDING`, `Page.enable`.
+1. `chrome.debugger.attach`, `Runtime.enable`, `Runtime.addBinding` for `OVERLAY_BINDING`, `OVERLAY_STATE_BINDING` and `OVERLAY_RESTORE_BINDING`, `Page.enable`.
 2. Registers `onDebuggerEvent` + `onDebuggerDetach` listeners; sets `this.bound = true`.
-3. `Page.addScriptToEvaluateOnNewDocument(buildInjectionScript())`, keeping the returned `identifier` for re-registration, + `injectNow()` (Runtime.evaluate into current page).
+3. `Page.addScriptToEvaluateOnNewDocument(INJECTION_SCRIPT)` + `injectNow()` (Runtime.evaluate into current page).
 4. **Initial URL handling:** reads `document.readyState`; if `complete` or `interactive`, synthesises a `navigate` action for the initial URL (since `Page.frameNavigated` won't fire retroactively after CDP attaches).
 
 ### Debugger Detach Handling
