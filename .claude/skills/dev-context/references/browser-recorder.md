@@ -142,6 +142,8 @@ new InjectedScriptCtor(win, {
 
 Calling `generateSelector(el, { testIdAttributeName })` returns `{ selector, selectors }` where `selector` is a Playwright internal selector string (e.g. `"internal:role=button[name='Submit'i]"`).
 
+The returned `selector` passes through `withHasLocator` (`locator-shared/hasLocator.ts`). Where Playwright records a position (`nth`) or a container text glued from several children (`internal:has-text="GammaDelete"i`), and a container around the element holds a heading, label, test id or image alt that Playwright can find with a single finder, the container is recorded by that child: `internal:role=listitem >> internal:has="internal:role=heading[name=\"Gamma\"i]" >> internal:role=button`. A container found by walking up from the element is named by its role, its tag, or its tag and one class (`div.card`). The result is used only when it matches exactly the element; otherwise the generated selector is kept. Frame elements are never rewritten.
+
 `adaptSelector(rawSelector)` in `src/content/locator-shared/selectorAdapter.ts` converts this to an `ElementLocatorSpec[]`:
 - Calls `asLocator('jsonl', rawSelector)` from `playwright-codegen.js` → JSONL string
 - Walks the linked-list chain, mapping each `{ kind, body, options }` via `nodeToSpec`:

@@ -1,4 +1,5 @@
 import { getInjectedScriptClass } from '../../generated/playwright-injected-ctor.js';
+import { withHasLocator } from './hasLocator';
 
 export interface SelectorGeneratorOptions {
   testIdAttributeName?: string;
@@ -26,6 +27,14 @@ export function createSelectorGenerator(
     isUtilityWorld: false,
     customEngines: [],
   });
-  return (el: Element, options: { testIdAttributeName: string }) =>
-    injected.generateSelector(el, options);
+  return (el: Element, options: { testIdAttributeName: string }) => {
+    const generated = injected.generateSelector(el, options);
+    const selector = withHasLocator(el, generated.selector, {
+      generate: child => injected.generateSelector(child, options).selector,
+      query: sel => injected.querySelectorAll(injected.parseSelector(sel), el.ownerDocument),
+      role: container => injected.utils.getAriaRole(container),
+      testIdAttributeName: options.testIdAttributeName,
+    });
+    return { ...generated, selector };
+  };
 }

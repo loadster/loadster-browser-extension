@@ -28,7 +28,7 @@ contact [help@loadster.com](mailto:help@loadster.com).
 
 ## Tests
 
-`npm test` bundles the Playwright sources and runs Vitest. CI runs it on every pull request.
+`npm test` bundles the Playwright sources and runs Vitest. CI runs it on every pull request. The recorder's selector tests launch Google Chrome through `playwright-core`, so Chrome must be installed.
 
 `fixtures/playwright-selectors.json` is a copy of the selector list that the Loadster monorepo's Dashboard and runtime tests share. After it changes there, run `npm run sync:fixtures` (the monorepo checkout defaults to `../loadster`; pass another path after `--`).
 
