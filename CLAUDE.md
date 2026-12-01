@@ -21,5 +21,4 @@ Use `/dev-context` [SKILL.md](.claude/skills/dev-context/SKILL.md) for more deta
 
 ### TODO
 
-- Introduce testing engine [vitest](https://vitest.dev/guide/) (or similar)
 - Migrate to https://wxt.dev once it's stable ([vite-plugin-web-extension](https://github.com/aklinker1/vite-plugin-web-extension?tab=readme-ov-file) will soon be deprecated)

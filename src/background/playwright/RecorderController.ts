@@ -6,6 +6,9 @@
  * - Injects InjectedScript (Playwright's selector engine) for selector generation
  * - Injects a custom recording overlay (hover highlight + recording badge)
  * - Overlay sends actions via a dedicated direct CDP binding: __pw_overlay_action__
+ * - Overlay pushes UI state (mode/pos/events) via the __pw_overlay_persist__ binding and
+ *   asks for it back via __pw_overlay_restore__ on every new document, so the state
+ *   survives cross-origin navigation.
  * - Accumulates ActionInContext objects and regenerates Playwright test code on every action
  * - Emits 'codeChanged' with the generated playwright-test code
  */
@@ -15,6 +18,7 @@ import type { ActionInContext } from './recorderTypes';
 import { collapseActions, generateCode, JavaScriptLanguageGenerator, } from '../../generated/playwright-codegen.js';
 import { injectedScriptSource } from '../../generated/playwright-recorder-source.js';
 import overlaySource from '../../generated/overlayInjected.js?raw';
+import { OVERLAY_RESTORE_BINDING, OVERLAY_STATE_BINDING, mergeOverlayState, type PersistedOverlayState } from '../../content/overlay-shared/persistence';
 
 /** CDP binding name used by the overlay to send recorded actions to the background. */
 const OVERLAY_BINDING = '__pw_overlay_action__';
@@ -23,14 +27,7 @@ const OVERLAY_BINDING = '__pw_overlay_action__';
  * Single IIFE injected into the page:
  *   1. Guards against double-injection
  *   2. Instantiates InjectedScript (full Playwright selector engine)
- *   3. Mounts the custom recording overlay:
- *      - Hover highlight with selector label
- *      - "Recording" badge in the bottom-right corner
- *      - Captures click / fill / check / selectOption events
- *      - Sends each action via window.__pw_overlay_action__(JSON) — a direct CDP binding
- *
- * DOM creation is deferred until document.documentElement is available because this script
- * may run via Page.addScriptToEvaluateOnNewDocument — before HTML parsing starts.
+ *   3. Mounts the custom recording overlay
  */
 const INJECTION_SCRIPT = `(function () {
   if (window.__pw_recorder_loaded) return;
@@ -64,19 +61,30 @@ export default class RecorderController extends EventEmitter {
   private readonly tabId: number;
   private readonly initialUrl: string | undefined;
   private actions: ActionInContext[];
+  private overlayState: PersistedOverlayState;
   private readonly generator = new JavaScriptLanguageGenerator(/* isPlaywrightTest */ true);
   private readonly langOptions = { browserName: 'chromium' as const, contextOptions: {} };
   private bound = false;
 
-  constructor(tabId: number, initialUrl?: string, initialActions: ActionInContext[] = []) {
+  constructor(
+    tabId: number,
+    initialUrl?: string,
+    initialActions: ActionInContext[] = [],
+    initialOverlayState: PersistedOverlayState = {},
+  ) {
     super();
     this.tabId = tabId;
     this.initialUrl = initialUrl;
     this.actions = [...initialActions];
+    this.overlayState = { ...initialOverlayState };
   }
 
   getActions(): ActionInContext[] {
     return this.actions;
+  }
+
+  getOverlayState(): PersistedOverlayState {
+    return this.overlayState;
   }
 
   async start(): Promise<void> {
@@ -90,6 +98,13 @@ export default class RecorderController extends EventEmitter {
     // Direct CDP binding: overlay calls window.__pw_overlay_action__(jsonPayload)
     await chrome.debugger.sendCommand({ tabId: this.tabId }, 'Runtime.addBinding', {
       name: OVERLAY_BINDING,
+    });
+
+    await chrome.debugger.sendCommand({ tabId: this.tabId }, 'Runtime.addBinding', {
+      name: OVERLAY_STATE_BINDING,
+    });
+    await chrome.debugger.sendCommand({ tabId: this.tabId }, 'Runtime.addBinding', {
+      name: OVERLAY_RESTORE_BINDING,
     });
 
     // Enable Page domain for navigation events
@@ -150,6 +165,16 @@ export default class RecorderController extends EventEmitter {
       .catch(() => {});
   }
 
+  /** Answers a restore request in the execution context that made it. */
+  private restoreOverlayState(executionContextId: number): void {
+    chrome.debugger
+      .sendCommand({ tabId: this.tabId }, 'Runtime.evaluate', {
+        expression: `window.__pw_restoreOverlayState?.(${JSON.stringify(this.overlayState)})`,
+        contextId: executionContextId,
+      })
+      .catch(() => {});
+  }
+
   private onDebuggerDetach = (
     debuggee: chrome.debugger.Debuggee,
     reason: string,
@@ -170,12 +195,23 @@ export default class RecorderController extends EventEmitter {
   ) => {
     if (debuggee.tabId !== this.tabId) return;
 
-    if (method === 'Runtime.bindingCalled' && params?.name === OVERLAY_BINDING) {
-      try {
-        const action = JSON.parse(params.payload as string) as Record<string, unknown>;
-        if (action) this.handleRecordedAction(action);
-      } catch {
-        // ignore malformed payloads
+    if (method === 'Runtime.bindingCalled') {
+      if (params?.name === OVERLAY_BINDING) {
+        try {
+          const action = JSON.parse(params.payload as string) as Record<string, unknown>;
+          if (action) this.handleRecordedAction(action);
+        } catch {
+          // ignore malformed payloads
+        }
+      } else if (params?.name === OVERLAY_STATE_BINDING) {
+        try {
+          const partial = JSON.parse(params.payload as string) as Partial<PersistedOverlayState>;
+          this.overlayState = mergeOverlayState(this.overlayState, partial);
+        } catch {
+          // ignore malformed payloads
+        }
+      } else if (params?.name === OVERLAY_RESTORE_BINDING) {
+        this.restoreOverlayState(params.executionContextId as number);
       }
     } else if (method === 'Page.frameNavigated') {
       const frame = params?.frame as Record<string, unknown> | undefined;

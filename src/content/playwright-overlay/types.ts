@@ -1,3 +1,5 @@
+import type { PersistedOverlayState } from '../overlay-shared/persistence';
+
 export type Mode = 'record' | 'assertVisible' | 'assertText' | 'assertValue';
 
 declare global {
@@ -6,6 +8,9 @@ declare global {
     __pw_destroyOverlay: () => void;
     __pw_overlay_loaded: boolean;
     __pw_overlay_action__: (json: string) => void;
+    __pw_overlay_persist__?: (json: string) => void;
+    __pw_overlay_restore__?: (payload: string) => void;
+    __pw_restoreOverlayState?: (state: PersistedOverlayState) => void;
     __pw_injectedScript: any;
     __pw_recorder_loaded: boolean;
   }

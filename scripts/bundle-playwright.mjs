@@ -3,7 +3,7 @@
  * Bundles Playwright codegen functions for browser use.
  *
  * Produces two files in src/generated/:
- *   playwright-codegen.js     — generateCode, JavaScriptLanguageGenerator, collapseActions
+ *   playwright-codegen.js     — generateCode, JavaScriptLanguageGenerator, collapseActions, selector parsing
  *   playwright-recorder-source.js — pollingRecorderSource string (injected into pages)
  *
  * Run via: npm run bundle-playwright
@@ -42,6 +42,7 @@ fs.writeFileSync(barrelPath, [
   `import _js   from ${JSON.stringify(PW_LIB + '/server/codegen/javascript.js')};`,
   `import _ru   from ${JSON.stringify(PW_LIB + '/server/recorder/recorderUtils.js')};`,
   `import _lg   from ${JSON.stringify(PW_LIB + '/utils/isomorphic/locatorGenerators.js')};`,
+  `import _sp   from ${JSON.stringify(PW_LIB + '/utils/isomorphic/selectorParser.js')};`,
   '',
   'export const generateCode              = _lang.generateCode;',
   'export const toSignalMap               = _lang.toSignalMap;',
@@ -49,6 +50,8 @@ fs.writeFileSync(barrelPath, [
   'export const collapseActions           = _ru.collapseActions;',
   'export const shouldMergeAction         = _ru.shouldMergeAction;',
   'export const asLocator                 = _lg.asLocator;',
+  'export const parseSelector             = _sp.parseSelector;',
+  'export const stringifySelector         = _sp.stringifySelector;',
 ].join('\n'));
 
 // Shim for playwright-core/lib/utils.js — exposes only what codegen actually uses,
@@ -76,6 +79,21 @@ const utilsShimPlugin = {
   },
 };
 
+// Playwright 1.58's jsonl chainLocators sets `next` on the head of each link, so a link
+// that is itself a chain (`locator('div')` + has-text) loses its tail when another link
+// follows. Playwright 1.64 appends at the tail; this applies the same fix.
+const JSONL_CHAIN_BUG = 'for (let i = 0; i < objects.length - 1; ++i)\n      objects[i].next = objects[i + 1];';
+const JSONL_CHAIN_FIX = 'for (let i = 0; i < objects.length - 1; ++i) {\n      let tail = objects[i];\n      while (tail.next)\n        tail = tail.next;\n      tail.next = objects[i + 1];\n    }';
+const jsonlChainPatchPlugin = {
+  name: 'playwright-jsonl-chain-patch',
+  setup(build) {
+    build.onLoad({ filter: /locatorGenerators\.js$/ }, (args) => {
+      const source = fs.readFileSync(args.path, 'utf8');
+      return { contents: source.replace(JSONL_CHAIN_BUG, JSONL_CHAIN_FIX), loader: 'js' };
+    });
+  },
+};
+
 console.log('Bundling playwright-codegen.js ...');
 
 let buildOk = false;
@@ -88,7 +106,7 @@ try {
     platform: 'browser',
     target: 'ES2020',
     treeShaking: true,
-    plugins: [utilsShimPlugin],
+    plugins: [utilsShimPlugin, jsonlChainPatchPlugin],
     define: { 'process.env.NODE_ENV': '"production"' },
     // CJS modules imported from ESM barrel need this to avoid interop issues
     mainFields: ['browser', 'module', 'main'],

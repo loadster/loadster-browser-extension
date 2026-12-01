@@ -19,6 +19,8 @@ PlaywrightRecorder (background service worker)
 RecorderController
       ├── chrome.debugger.attach(tabId)
       ├── Runtime.addBinding(__pw_overlay_action__)   — action channel
+      ├── Runtime.addBinding(__pw_overlay_persist__)  — overlay state channel
+      ├── Runtime.addBinding(__pw_overlay_restore__)  — overlay state request
       ├── Page.addScriptToEvaluateOnNewDocument(INJECTION_SCRIPT)
       ├── Runtime.evaluate(INJECTION_SCRIPT)          — inject into current page
       │
@@ -57,17 +59,22 @@ Components and styles are shared with the BrowserRecorder overlay — see `src/c
 
 ## CDP Binding Protocol
 
-`RecorderController` declares a single binding:
+`RecorderController` registers three bindings:
 
 ```typescript
 const OVERLAY_BINDING = '__pw_overlay_action__';
+// from overlay-shared/persistence.ts
+const OVERLAY_STATE_BINDING = '__pw_overlay_persist__';
+const OVERLAY_RESTORE_BINDING = '__pw_overlay_restore__';
 ```
 
 | Binding | Direction | Payload |
 |---|---|---|
 | `__pw_overlay_action__` | Page → Background | JSON-serialised action object |
+| `__pw_overlay_persist__` | Page → Background | JSON-serialised `Partial<PersistedOverlayState>` |
+| `__pw_overlay_restore__` | Page → Background | Empty string — a request for the persisted state |
 
-Registered via `Runtime.addBinding({ name: OVERLAY_BINDING })`. The injected script calls `window.__pw_overlay_action__(payload)` fire-and-forget; the background receives `Runtime.bindingCalled`.
+Registered via `Runtime.addBinding`. The injected script calls `window.__pw_overlay_action__(payload)` fire-and-forget; the background receives `Runtime.bindingCalled`. Only `__pw_overlay_action__` payloads become recorded actions.
 
 ## Action Format
 
@@ -158,9 +165,19 @@ Defines `window.__pw_initOverlay(injectedScript)` — called by `INJECTION_SCRIP
 window.__pw_initOverlay = function (injectedScript) {
   if (window.__pw_overlay_loaded) return;
   window.__pw_overlay_loaded = true;
+  const store: OverlayStateStore = {
+    initial: {},
+    patch(partial) { window.__pw_overlay_persist__?.(JSON.stringify(partial)); },
+  };
+  // Top frame only: resolves when the background answers the restore request,
+  // or with defaults ({}) after RESTORE_TIMEOUT_MS; a late answer is ignored.
+  const overlayStoreRestored = new Promise<void>((resolve) => {
+    window.__pw_restoreOverlayState = (state) => { store.initial = state; resolve(); };
+    window.__pw_overlay_restore__('');
+  });
   const { destroy } = mountShadowOverlay({
     rootComponent: OverlayApp,
-    provides: { injectedScript },
+    provides: { injectedScript, overlayStore: store, overlayStoreRestored },
   });
   window.__pw_destroyOverlay = () => { destroy(); window.__pw_overlay_loaded = false; };
 };
@@ -170,7 +187,7 @@ window.__pw_initOverlay = function (injectedScript) {
 
 ### `OverlayApp.vue`
 
-Injects `injectedScript` (from Vue `provide`) for selector generation and `overlayHost` (provided by `mountShadowOverlay`) for the `isSelf()` guard.
+Injects `injectedScript` (from Vue `provide`) for selector generation, `overlayHost` (provided by `mountShadowOverlay`) for the `isSelf()` guard, and `overlayStore` + `overlayStoreRestored` for restoring and persisting mode and the event log. `OverlayPanel` renders only after `overlayStoreRestored` resolves; recording does not wait for it.
 
 **Modes** (`'record' | 'assertVisible' | 'assertText' | 'assertValue'`):
 
@@ -179,10 +196,12 @@ Injects `injectedScript` (from Vue `provide`) for selector generation and `overl
 
 **Top-frame vs iframes:**
 
-- Top frame: renders `OverlayPanel` (draggable badge + toolbar); watches `state.mode` and `broadcastMode()` to all descendant frames via `postMessage`.
-- Iframes: renders `HighlightBox` only; listens for `{ __pw_recorder_mode }` messages to sync mode.
+- Top frame: renders `OverlayPanel` (draggable; `EventLog` in its `log` slot, logo, badge, toolbar); watches `state.mode` and `broadcastMode()` to all descendant frames via `postMessage`; appends `{ __pw_recorder_event }` messages from iframes to the event log.
+- Iframes: renders `HighlightBox` only; listens for `{ __pw_recorder_mode }` messages to sync mode; forwards each sent action to the top frame as `{ __pw_recorder_event: { action, selector } }`.
 
-`HighlightBox` and `OverlayPanel` are imported from `overlay-shared/components/`.
+Every event appended in the top frame is patched to `overlayStore`, whichever frame recorded it.
+
+`HighlightBox`, `OverlayPanel` and `EventLog` are imported from `overlay-shared/components/`.
 
 ### `types.ts`
 
@@ -191,7 +210,8 @@ Declares `Mode` and all `window.__pw_*` flags:
 ```typescript
 type Mode = 'record' | 'assertVisible' | 'assertText' | 'assertValue';
 // Window: __pw_initOverlay, __pw_destroyOverlay, __pw_overlay_loaded,
-//         __pw_overlay_action__, __pw_injectedScript, __pw_recorder_loaded
+//         __pw_overlay_action__, __pw_overlay_persist__, __pw_overlay_restore__,
+//         __pw_restoreOverlayState, __pw_injectedScript, __pw_recorder_loaded
 ```
 
 ## PlaywrightRecorder.ts
@@ -231,9 +251,28 @@ chrome.scripting.executeScript({
 2. Instantiates `InjectedScript` by inlining `${injectedScriptSource}` (from Bundle B) and assigns `window.__pw_injectedScript = injectedScript`.
 3. Inlines `${overlaySource}` (the IIFE from `overlayInjected.js`) and calls `__pw_initOverlay(injectedScript)`.
 
+### Overlay State
+
+`RecorderController` owns a `PersistedOverlayState` (mode, panel position, event log). On each `__pw_overlay_persist__` call it merges the patch with `mergeOverlayState()`.
+
+Each new top-frame document asks for the state:
+
+```
+playwright-overlay/index.ts    window.__pw_overlay_restore__('')
+      ▼ Runtime.bindingCalled { name, executionContextId }
+RecorderController             Runtime.evaluate(`window.__pw_restoreOverlayState?.(<state JSON>)`, contextId)
+      ▼
+playwright-overlay/index.ts    store.initial = state → overlayStoreRestored resolves
+OverlayApp.vue                 applies mode + events, then renders OverlayPanel (useDraggable reads store.initial.pos)
+```
+
+Events recorded before the answer arrives are appended after the restored ones; the overlay sends no `events` patch until then, because a patch replaces the whole persisted list.
+
+`PlaywrightRecorder.switchToTab()` passes `getOverlayState()` of the old controller to the new one, alongside the inherited actions.
+
 ### start()
 
-1. `chrome.debugger.attach`, `Runtime.enable`, `Runtime.addBinding({ name: OVERLAY_BINDING })`, `Page.enable`.
+1. `chrome.debugger.attach`, `Runtime.enable`, `Runtime.addBinding` for `OVERLAY_BINDING`, `OVERLAY_STATE_BINDING` and `OVERLAY_RESTORE_BINDING`, `Page.enable`.
 2. Registers `onDebuggerEvent` + `onDebuggerDetach` listeners; sets `this.bound = true`.
 3. `Page.addScriptToEvaluateOnNewDocument(INJECTION_SCRIPT)` + `injectNow()` (Runtime.evaluate into current page).
 4. **Initial URL handling:** reads `document.readyState`; if `complete` or `interactive`, synthesises a `navigate` action for the initial URL (since `Page.frameNavigated` won't fire retroactively after CDP attaches).
