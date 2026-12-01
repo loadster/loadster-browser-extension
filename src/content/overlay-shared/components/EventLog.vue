@@ -8,7 +8,6 @@
       @pointerdown.stop
     >
       <span :style="collapsed ? 'transform: rotate(180deg)' : ''">▾</span>
-<!--      {{ collapsed ?  '▾' }}-->
     </button>
     <div v-show="!collapsed" ref="logEl" class="event-log">
       <div v-for="ev in events" :key="ev.id" class="event-row">

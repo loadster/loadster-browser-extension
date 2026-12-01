@@ -103,7 +103,6 @@ function emitHoverAction(el: Element) {
 onMounted(() => {
   window.addEventListener(RECORDING_STATUS, (event: Event) => {
     const detail = (event as CustomEvent).detail;
-    console.log(detail, store.initial);
     if (detail.enabled && !initialized) {
       // Read from store.initial (raw port data) rather than detail.overlayState
       // (cloneInto'd). Firefox's X-ray wrappers strip nested objects from the

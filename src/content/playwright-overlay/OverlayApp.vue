@@ -51,10 +51,14 @@ let eventId = recordedEvents.value.length > 0
   ? Math.max(...recordedEvents.value.map((e) => e.id))
   : 0;
 
+function appendEvent(action: string, selector: string): void {
+  recordedEvents.value.push({ id: ++eventId, action, selector: stripInternalSelector(selector) });
+  store.patch({ events: recordedEvents.value });
+}
+
 function pushEvent(action: string, selector: string): void {
   if (isTopFrame) {
-    recordedEvents.value.push({ id: ++eventId, action, selector: stripInternalSelector(selector) });
-    store.patch({ events: recordedEvents.value });
+    appendEvent(action, selector);
   } else {
     window.top?.postMessage({ __pw_recorder_event: { action, selector } }, '*');
   }
@@ -73,7 +77,7 @@ if (isTopFrame) {
   window.addEventListener('message', (e) => {
     const ev = e.data?.__pw_recorder_event;
     if (ev && typeof ev.action === 'string' && typeof ev.selector === 'string') {
-      recordedEvents.value.push({ id: ++eventId, action: ev.action, selector: stripInternalSelector(ev.selector) });
+      appendEvent(ev.action, ev.selector);
     }
   });
 } else {
