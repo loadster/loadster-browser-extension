@@ -22,7 +22,10 @@
     "prebuild": "npm run bundle-playwright && node scripts/bundle-overlay.mjs",
     "bundle-playwright": "node scripts/bundle-playwright.mjs",
     "lint": "eslint . --fix",
-    "tsx": "tsc --noEmit"
+    "tsx": "tsc --noEmit",
+    "pretest": "npm run bundle-playwright",
+    "test": "vitest run",
+    "sync:fixtures": "node scripts/sync-fixtures.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^9.9.0",
@@ -41,6 +44,7 @@
     "typescript": "^5.9.3",
     "vite": "^7.3.1",
     "vite-plugin-web-extension": "^4.5.0",
+    "vitest": "^5.1.2",
     "vue": "^3.5.30",
     "vue-tsc": "^3.2.5",
     "webextension-polyfill": "^0.12.0"

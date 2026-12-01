@@ -1,0 +1,15 @@
+{
+  "hasRoleHeading": "internal:has=\"internal:role=heading[name=\\\"Gamma\\\"i]\"",
+  "hasTwoLevels": "internal:has=\".card >> internal:has=\\\"internal:text=\\\\\\\"Sale\\\\\\\"s\\\"\"",
+  "hasNotText": "internal:has-not=\"internal:text=\\\"Sold out\\\"i\"",
+  "andTitle": "internal:and=\"internal:attr=[title=\\\"Help\\\"i]\"",
+  "orRole": "internal:or=\"internal:role=button\"",
+  "hasExactRole": "internal:has=\"internal:role=heading[name=\\\"Gamma\\\"s]\"",
+  "hasRegexName": "internal:has=\"internal:role=button[name=/delete/i]\"",
+  "hasNth": "internal:has=\".tag >> nth=2\"",
+  "hasFirstOfTestId": "internal:has=\"internal:testid=[data-testid=\\\"price\\\"s] >> nth=0\"",
+  "hasRoleLevel": "internal:has=\"internal:role=heading[level=2]\"",
+  "hasLabelExact": "internal:has=\"internal:label=\\\"Quantity\\\"s\"",
+  "hasHasText": "internal:has=\".badge >> internal:has-text=\\\"New\\\"i\"",
+  "hasPlaceholderAltTitle": "internal:has=\"internal:attr=[placeholder=\\\"Search\\\"i] >> internal:or=\\\"internal:attr=[alt=\\\\\\\"Logo\\\\\\\"i]\\\" >> internal:and=\\\"internal:attr=[title=\\\\\\\"Find\\\\\\\"i]\\\"\""
+}

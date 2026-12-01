@@ -26,6 +26,12 @@ contact [help@loadster.com](mailto:help@loadster.com).
 * [playwright-core](https://www.npmjs.com/package/playwright-core) - Selector Generator
 * [webextension-polyfill](https://www.npmjs.com/package/webextension-polyfill) - WebExtension browser API Polyfill
 
+## Tests
+
+`npm test` bundles the Playwright sources and runs Vitest. CI runs it on every pull request.
+
+`fixtures/playwright-selectors.json` is a copy of the selector list that the Loadster monorepo's Dashboard and runtime tests share. After it changes there, run `npm run sync:fixtures` (the monorepo checkout defaults to `../loadster`; pass another path after `--`).
+
 ## Releases
 
 The repository ships two artifacts that share a single version (the one in `package.json`):
