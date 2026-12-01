@@ -44,13 +44,18 @@ jobs:
       - run: npm run build:lib
       - run: npm pack
 
-      - name: Create GitHub release with lib tarball
+      - name: Create or update GitHub release with lib tarball
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          PRERELEASE_FLAG=$([[ "$GITHUB_REF_NAME" == *"-"* ]] && echo "--prerelease" || echo "")
-          gh release create "$GITHUB_REF_NAME" \
-            --title "$GITHUB_REF_NAME" \
-            --generate-notes \
-            $PRERELEASE_FLAG \
-            loadster-browser-extension-*.tgz
+          if gh release view "$GITHUB_REF_NAME"; then
+            gh release upload "$GITHUB_REF_NAME" loadster-browser-extension-*.tgz --clobber
+          else
+            PRERELEASE_FLAG=$([[ "$GITHUB_REF_NAME" == *"-"* ]] && echo "--prerelease" || echo "")
+            # shellcheck disable=SC2086 # empty flag must expand to zero arguments
+            gh release create "$GITHUB_REF_NAME" \
+              --title "$GITHUB_REF_NAME" \
+              --generate-notes \
+              $PRERELEASE_FLAG \
+              loadster-browser-extension-*.tgz
+          fi
