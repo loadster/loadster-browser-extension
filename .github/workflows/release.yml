@@ -23,8 +23,9 @@ jobs:
 
       - name: Stable releases must come from master
         if: ${{ !contains(github.ref_name, '-') }}
+        # fetch-depth: 0 already fetched origin/master with full history. A shallow
+        # fetch here would cut off every master commit older than the tip.
         run: |
-          git fetch origin master --depth=1
           if ! git merge-base --is-ancestor HEAD origin/master; then
             echo "Stable tag $GITHUB_REF_NAME must point to a commit reachable from master."
             exit 1
