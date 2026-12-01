@@ -1,6 +1,6 @@
 <template>
   <HighlightBox v-if="state.hoveredRect" :rect="state.hoveredRect" :selector="state.hoveredSelector" :mode="state.mode" />
-  <OverlayPanel v-if="isTopFrame" :mode="state.mode" :modes="MODES" :badge-label="badgeLabel" @update:mode="state.mode = $event as Mode">
+  <OverlayPanel v-if="isTopFrame && restored" :mode="state.mode" :modes="MODES" :badge-label="badgeLabel" @update:mode="state.mode = $event as Mode">
     <template #log>
       <EventLog :events="recordedEvents" />
     </template>
@@ -36,25 +36,34 @@ const isTopFrame = window === window.top;
 const injectedScript = inject<any>('injectedScript')!;
 const host = inject<HTMLElement>('overlayHost')!;
 const store = inject<OverlayStateStore>('overlayStore')!;
+const storeRestored = inject<Promise<void>>('overlayStoreRestored')!;
 
-const _saved = isTopFrame ? store.initial : {};
-const state = reactive<OverlayState>({
-  mode: ((_saved.mode as Mode) ?? 'record'),
-  hoveredRect: null,
-  hoveredSelector: null,
-});
+const state = reactive<OverlayState>({ mode: 'record', hoveredRect: null, hoveredSelector: null });
 
 const badgeLabel = computed(() => BADGE_LABELS[state.mode]);
 
-const recordedEvents = ref<RecordedEvent[]>(isTopFrame ? (_saved.events ?? []) : []);
-let eventId = recordedEvents.value.length > 0
-  ? Math.max(...recordedEvents.value.map((e) => e.id))
-  : 0;
+// The panel mounts only once the persisted state has arrived: useDraggable reads
+// store.initial.pos at setup, and a patch sent earlier would replace the persisted
+// event log with a partial one.
+const restored = ref(false);
+const recordedEvents = ref<RecordedEvent[]>([]);
+let eventId = 0;
 
 function appendEvent(action: string, selector: string): void {
   recordedEvents.value.push({ id: ++eventId, action, selector: stripInternalSelector(selector) });
-  store.patch({ events: recordedEvents.value });
+  if (restored.value) store.patch({ events: recordedEvents.value });
 }
+
+storeRestored.then(() => {
+  const saved = store.initial;
+  const recordedBeforeRestore = recordedEvents.value;
+  const savedEvents = saved.events ?? [];
+  eventId = savedEvents.length > 0 ? Math.max(...savedEvents.map((e) => e.id)) : 0;
+  recordedEvents.value = [...savedEvents, ...recordedBeforeRestore.map((e) => ({ ...e, id: ++eventId }))];
+  if (saved.mode) state.mode = saved.mode as Mode;
+  restored.value = true;
+  if (recordedBeforeRestore.length > 0) store.patch({ events: recordedEvents.value });
+});
 
 function pushEvent(action: string, selector: string): void {
   if (isTopFrame) {
@@ -145,11 +154,6 @@ function isSelf(el: EventTarget | null): boolean {
 }
 
 onMounted(() => {
-  // Broadcast the restored mode to any already-loaded same-origin iframes.
-  if (isTopFrame && state.mode !== 'record') {
-    broadcastMode(window, state.mode);
-  }
-
   document.addEventListener(
     'mousemove',
     (e) => {

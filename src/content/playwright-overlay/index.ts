@@ -8,10 +8,8 @@ window.__pw_initOverlay = function (injectedScript: any) {
 
   console.log('playwright-overlay loaded');
 
-  // The background embeds window.__pw_overlay_state just before calling __pw_initOverlay,
-  // so the persisted pos/mode/events are available synchronously at mount time.
   const store: OverlayStateStore = {
-    initial: window.__pw_overlay_state ?? {},
+    initial: {},
     patch(partial) {
       try {
         // window.__pw_overlay_persist__ is the CDP binding registered by RecorderController.
@@ -22,9 +20,24 @@ window.__pw_initOverlay = function (injectedScript: any) {
     },
   };
 
+  // Only the top frame shows the panel, so only it asks the background for the persisted
+  // state. Without the binding there is nobody to answer; the overlay starts from defaults.
+  const overlayStoreRestored = new Promise<void>((resolve) => {
+    if (window !== window.top || !window.__pw_overlay_restore__) {
+      resolve();
+      return;
+    }
+    window.__pw_restoreOverlayState = (state) => {
+      store.initial = state;
+      resolve();
+    };
+    // CDP bindings take exactly one string argument.
+    window.__pw_overlay_restore__('');
+  });
+
   const { destroy } = mountShadowOverlay({
     rootComponent: OverlayApp,
-    provides: { injectedScript, overlayStore: store },
+    provides: { injectedScript, overlayStore: store, overlayStoreRestored },
   });
 
   window.__pw_destroyOverlay = () => {

@@ -28,6 +28,12 @@ export const MAX_OVERLAY_EVENTS = 200;
 export const OVERLAY_STATE_BINDING = '__pw_overlay_persist__';
 
 /**
+ * CDP binding name used by the Playwright overlay to ask the background for the persisted
+ * state. The background answers by calling window.__pw_restoreOverlayState in the page.
+ */
+export const OVERLAY_RESTORE_BINDING = '__pw_overlay_restore__';
+
+/**
  * Merge a partial state update into the current persisted state.
  * Trims the events array to the last MAX_OVERLAY_EVENTS entries.
  * Called by background recorders on every incoming patch.

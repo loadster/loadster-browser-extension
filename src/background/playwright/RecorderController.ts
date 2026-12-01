@@ -6,9 +6,9 @@
  * - Injects InjectedScript (Playwright's selector engine) for selector generation
  * - Injects a custom recording overlay (hover highlight + recording badge)
  * - Overlay sends actions via a dedicated direct CDP binding: __pw_overlay_action__
- * - Overlay pushes UI state (mode/pos/events) via __pw_overlay_persist__ binding;
- *   background merges it into this.overlayState and re-embeds it in the on-new-document
- *   script so state survives cross-origin navigation.
+ * - Overlay pushes UI state (mode/pos/events) via the __pw_overlay_persist__ binding and
+ *   asks for it back via __pw_overlay_restore__ on every new document, so the state
+ *   survives cross-origin navigation.
  * - Accumulates ActionInContext objects and regenerates Playwright test code on every action
  * - Emits 'codeChanged' with the generated playwright-test code
  */
@@ -18,26 +18,20 @@ import type { ActionInContext } from './recorderTypes';
 import { collapseActions, generateCode, JavaScriptLanguageGenerator, } from '../../generated/playwright-codegen.js';
 import { injectedScriptSource } from '../../generated/playwright-recorder-source.js';
 import overlaySource from '../../generated/overlayInjected.js?raw';
-import { OVERLAY_STATE_BINDING, mergeOverlayState, type PersistedOverlayState } from '../../content/overlay-shared/persistence';
+import { OVERLAY_RESTORE_BINDING, OVERLAY_STATE_BINDING, mergeOverlayState, type PersistedOverlayState } from '../../content/overlay-shared/persistence';
 
 /** CDP binding name used by the overlay to send recorded actions to the background. */
 const OVERLAY_BINDING = '__pw_overlay_action__';
 
 /**
- * Builds the IIFE injected into the page:
+ * Single IIFE injected into the page:
  *   1. Guards against double-injection
- *   2. Embeds the persisted overlay state as window.__pw_overlay_state
- *   3. Instantiates InjectedScript (full Playwright selector engine)
- *   4. Mounts the custom recording overlay
+ *   2. Instantiates InjectedScript (full Playwright selector engine)
+ *   3. Mounts the custom recording overlay
  */
-function buildInjectionScript(overlayState: PersistedOverlayState): string {
-  return `(function () {
+const INJECTION_SCRIPT = `(function () {
   if (window.__pw_recorder_loaded) return;
   window.__pw_recorder_loaded = true;
-
-  // Persisted overlay UI state embedded by the background before each injection.
-  // playwright-overlay/index.ts reads this synchronously in __pw_initOverlay.
-  window.__pw_overlay_state = ${JSON.stringify(overlayState)};
 
   // ---- InjectedScript ----
   // Own IIFE + module={} to avoid var-name collisions; instantiated via factory.
@@ -62,7 +56,6 @@ function buildInjectionScript(overlayState: PersistedOverlayState): string {
   ${overlaySource}
   __pw_initOverlay(injectedScript);
 }());`;
-}
 
 export default class RecorderController extends EventEmitter {
   private readonly tabId: number;
@@ -72,8 +65,6 @@ export default class RecorderController extends EventEmitter {
   private readonly generator = new JavaScriptLanguageGenerator(/* isPlaywrightTest */ true);
   private readonly langOptions = { browserName: 'chromium' as const, contextOptions: {} };
   private bound = false;
-  private scriptIdentifier: string | null = null;
-  private reregisterTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(
     tabId: number,
@@ -109,10 +100,11 @@ export default class RecorderController extends EventEmitter {
       name: OVERLAY_BINDING,
     });
 
-    // Overlay state binding: overlay calls window.__pw_overlay_persist__(jsonPayload)
-    // to push mode/pos/events back to the background so they survive navigation.
     await chrome.debugger.sendCommand({ tabId: this.tabId }, 'Runtime.addBinding', {
       name: OVERLAY_STATE_BINDING,
+    });
+    await chrome.debugger.sendCommand({ tabId: this.tabId }, 'Runtime.addBinding', {
+      name: OVERLAY_RESTORE_BINDING,
     });
 
     // Enable Page domain for navigation events
@@ -122,15 +114,10 @@ export default class RecorderController extends EventEmitter {
     chrome.debugger.onDetach.addListener(this.onDebuggerDetach);
     this.bound = true;
 
-    // Persist across navigations (re-embeds overlayState on every new document)
-    const addResult = await chrome.debugger.sendCommand(
-      { tabId: this.tabId },
-      'Page.addScriptToEvaluateOnNewDocument',
-      { source: this.buildInjectionScript() },
-    ) as { identifier?: string };
-    if (addResult?.identifier) {
-      this.scriptIdentifier = addResult.identifier;
-    }
+    // Persist across navigations
+    await chrome.debugger.sendCommand({ tabId: this.tabId }, 'Page.addScriptToEvaluateOnNewDocument', {
+      source: INJECTION_SCRIPT,
+    });
 
     // Also inject into the already-loaded page
     await this.injectNow();
@@ -151,11 +138,6 @@ export default class RecorderController extends EventEmitter {
   }
 
   async stop(): Promise<void> {
-    if (this.reregisterTimer) {
-      clearTimeout(this.reregisterTimer);
-      this.reregisterTimer = null;
-    }
-
     if (this.bound) {
       chrome.debugger.onEvent.removeListener(this.onDebuggerEvent);
       chrome.debugger.onDetach.removeListener(this.onDebuggerDetach);
@@ -174,53 +156,23 @@ export default class RecorderController extends EventEmitter {
     return this.generateCodeText();
   }
 
-  private buildInjectionScript(): string {
-    return buildInjectionScript(this.overlayState);
-  }
-
   private async injectNow(): Promise<void> {
     await chrome.debugger
       .sendCommand({ tabId: this.tabId }, 'Runtime.evaluate', {
-        expression: this.buildInjectionScript(),
+        expression: INJECTION_SCRIPT,
         includeCommandLineAPI: false,
       })
       .catch(() => {});
   }
 
-  /**
-   * Re-registers the on-new-document injection script with the current overlayState,
-   * so any subsequent navigation (any origin) restores the latest UI state.
-   * Debounced to avoid excessive CDP round-trips when state changes rapidly.
-   */
-  private scheduleReregisterScript(): void {
-    if (this.reregisterTimer) clearTimeout(this.reregisterTimer);
-    this.reregisterTimer = setTimeout(() => {
-      this.reregisterTimer = null;
-      this.reregisterOnNewDocumentScript().catch(() => {});
-    }, 500);
-  }
-
-  private async reregisterOnNewDocumentScript(): Promise<void> {
-    if (!this.bound) return;
-
-    if (this.scriptIdentifier) {
-      await chrome.debugger.sendCommand(
-        { tabId: this.tabId },
-        'Page.removeScriptToEvaluateOnNewDocument',
-        { identifier: this.scriptIdentifier },
-      ).catch(() => {});
-      this.scriptIdentifier = null;
-    }
-
-    const result = await chrome.debugger.sendCommand(
-      { tabId: this.tabId },
-      'Page.addScriptToEvaluateOnNewDocument',
-      { source: this.buildInjectionScript() },
-    ).catch(() => null) as { identifier?: string } | null;
-
-    if (result?.identifier) {
-      this.scriptIdentifier = result.identifier;
-    }
+  /** Answers a restore request in the execution context that made it. */
+  private restoreOverlayState(executionContextId: number): void {
+    chrome.debugger
+      .sendCommand({ tabId: this.tabId }, 'Runtime.evaluate', {
+        expression: `window.__pw_restoreOverlayState?.(${JSON.stringify(this.overlayState)})`,
+        contextId: executionContextId,
+      })
+      .catch(() => {});
   }
 
   private onDebuggerDetach = (
@@ -255,11 +207,11 @@ export default class RecorderController extends EventEmitter {
         try {
           const partial = JSON.parse(params.payload as string) as Partial<PersistedOverlayState>;
           this.overlayState = mergeOverlayState(this.overlayState, partial);
-          // Re-register the on-new-document script so the next navigation gets fresh state.
-          this.scheduleReregisterScript();
         } catch {
           // ignore malformed payloads
         }
+      } else if (params?.name === OVERLAY_RESTORE_BINDING) {
+        this.restoreOverlayState(params.executionContextId as number);
       }
     } else if (method === 'Page.frameNavigated') {
       const frame = params?.frame as Record<string, unknown> | undefined;
