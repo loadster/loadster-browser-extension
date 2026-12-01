@@ -36,7 +36,7 @@ Top frame only. `OverlayApp` provides a draggable recording panel and a pick mod
 
 ```
 locator-overlay/OverlayApp.vue (ISOLATED, top frame only)
-      │ record mode: OverlayPanel (RecordingBadge + ModeToolbar) visible
+      │ record mode: OverlayPanel (EventLog + logo + RecordingBadge + ModeToolbar) visible
       │ pick mode:   HighlightBox tracks cursor; click → dispatchUserAction({ action: 'hover' })
       ▼
 USER_ACTION CustomEvent (action: 'hover') → port → background → dashboard
@@ -58,13 +58,16 @@ USER_ACTION CustomEvent (action: 'hover') → port → background → dashboard
 | `src/content/locator-shared/selectorAdapter.ts` | `adaptSelector()` + `includeElementAttributes()`; Playwright selector string → `ElementLocatorSpec[]` |
 | `src/content/locator-shared/globals.d.ts` | MAIN-world window flag types (`loadsterLocatorRecorderLoaded`, `__loadster_generateLocator`) |
 | `src/content/overlay-shared/shadowMount.ts` | `mountShadowOverlay({ rootComponent, provides })` — shadow host + closed shadow root + Vue app; provides `'overlayHost'` |
+| `src/content/overlay-shared/persistence.ts` | `PersistedOverlayState`, `OverlayStateStore`, `mergeOverlayState()`, `MAX_OVERLAY_EVENTS`, `OVERLAY_STATE_BINDING` — see [Overlay State](#overlay-state) |
+| `src/content/overlay-shared/selector.ts` | `stripInternalSelector()` — raw Playwright selector → display text for the event log |
 | `src/content/overlay-shared/fonts.ts` | `fontFaceCSS` — Overpass @font-face rules (weights 300/400/600/800) |
-| `src/content/overlay-shared/styles.css` | All overlay styles: panel, badge, toolbar, highlight-box, `__ls_pulse__` keyframes |
-| `src/content/overlay-shared/types.ts` | `ModeDef { id: string; label: string }` |
-| `src/content/overlay-shared/composables/useDraggable.ts` | Pointer-based drag for the panel; clamps to viewport |
+| `src/content/overlay-shared/styles.css` | All overlay styles: panel, logo, badge, toolbar, event log, highlight-box, `__ls_pulse__` keyframes |
+| `src/content/overlay-shared/types.ts` | `ModeDef { id; label; hint? }`, `RecordedEvent { id; action; selector }` |
+| `src/content/overlay-shared/composables/useDraggable.ts` | Pointer-based drag for the panel; clamps to viewport; restores `pos` from `overlayStore` and patches it on drop |
+| `src/content/overlay-shared/components/EventLog.vue` | Collapsible list of recorded events (action chip + selector); auto-scrolls to the newest |
 | `src/content/overlay-shared/components/HighlightBox.vue` | Hover rect + selector label (pick mode) |
 | `src/content/overlay-shared/components/ModeToolbar.vue` | Mode switcher buttons |
-| `src/content/overlay-shared/components/OverlayPanel.vue` | Draggable panel: RecordingBadge + separator + ModeToolbar + grip |
+| `src/content/overlay-shared/components/OverlayPanel.vue` | Draggable panel: `log` slot above a row of grip + logo + RecordingBadge + help, then ModeToolbar |
 | `src/content/overlay-shared/components/RecordingBadge.vue` | Pulsing dot + status text |
 | `src/content/loadsterBridge.ts` | Dashboard-side bridge — opens port via `BridgeEvent.CONNECT` |
 | `index.ts` | `BridgeEvent`, `RecorderMessageType`, `RecorderType` enums + shared types |
@@ -97,7 +100,8 @@ On injection, `locator-overlay/index.ts` calls `connect()`:
 
 1. Opens a port: `browser.runtime.connect({ name: JSON.stringify({ endpointName: ENDPOINT_PAGE_CONNECT }) })` → routes to `BrowserRecorder.setupPageContentPort(port)`.
 2. Listens for `USER_ACTION` CustomEvents on `window` and forwards them over the port.
-3. Listens on `port.onMessage` for `RECORDING_STATUS` — dispatches as CustomEvents on `window` and caches the last one in `lastStatusMessage`.
+3. Listens on `port.onMessage` for `RECORDING_STATUS` — stores `data.overlayState` in `store.initial`, dispatches the rest as a CustomEvent on `window`, and caches the message in `lastStatusMessage`.
+4. Sends `OVERLAY_STATE` over the port whenever the overlay calls `store.patch()`.
 
 **Replay-last-status:** `locatorRecorder.js` (MAIN) may load after the initial status was sent. The overlay listens for `loadster-locator-recorder-ready` and replays `lastStatusMessage` when it fires. `replayLastStatus()` is also called directly after mounting the Vue overlay so it activates immediately.
 
@@ -167,14 +171,15 @@ Falls back to `[{ method: 'locator', selector: rawSelector }]` on parse error.
 
 **Setup:**
 
-1. Calls `mountShadowOverlay({ rootComponent: OverlayApp })` from `overlay-shared/shadowMount.ts`. This helper creates a fixed-position host `<div>` (`z-index: 2147483646`, `pointer-events: none`), attaches a closed shadow root, injects `fontFaceCSS + overlayStyles` into it, mounts the Vue app with `'overlayHost'` provided, and returns a `destroy()` closure.
+1. Calls `mountShadowOverlay({ rootComponent: OverlayApp, provides: { overlayStore: store } })` from `overlay-shared/shadowMount.ts`. This helper creates a fixed-position host `<div>` (`z-index: 2147483646`, `pointer-events: none`), attaches a closed shadow root, injects `fontFaceCSS + overlayStyles` into it, mounts the Vue app with `'overlayHost'` provided, and returns a `destroy()` closure.
 2. Registers `window.__loadster_destroyOverlay()` — calls `destroy()`, disconnects the port, resets `loadsterContentLoaded`.
 3. Calls `replayLastStatus()` directly after mount so the overlay activates immediately if a status was already received.
 
 **Components (from `overlay-shared/components/`):**
 
 - `HighlightBox.vue` — positions a highlight rect + selector label over the hovered element (pick mode only)
-- `OverlayPanel.vue` — draggable panel that composes `RecordingBadge` + separator + `ModeToolbar` with a `⠿` grip handle wired to `useDraggable`
+- `OverlayPanel.vue` — draggable panel: a `log` slot (filled with `EventLog`) above a fixed-width row of `⠿` grip (wired to `useDraggable`), logo, `RecordingBadge`, help popover and `ModeToolbar`
+- `EventLog.vue` — collapsible list of recorded events; hidden while empty
 - `RecordingBadge.vue` — pulsing dot indicator with configurable label text
 - `ModeToolbar.vue` — buttons to switch between `record` and `pick` modes
 
@@ -184,6 +189,25 @@ Falls back to `[{ method: 'locator', selector: rawSelector }]` on parse error.
 - `pick`: additionally shows `HighlightBox`; click captures the element without triggering the real click
 
 The `isSelf(el)` guard prevents the overlay from responding to its own shadow elements.
+
+### Overlay State
+
+Mode, panel position and the event log (`PersistedOverlayState`) are kept in the background so they survive navigation, including across origins.
+
+```
+OverlayApp / useDraggable
+      │ store.patch({ mode | pos | events })      — JSON-cloned: Firefox cannot structured-clone a Vue Proxy
+      ▼
+port message OVERLAY_STATE → BrowserRecorder.setupPageContentPort → mergeOverlayState()   (events capped at MAX_OVERLAY_EVENTS)
+
+BrowserRecorder.updateWindowsRecordingStatus → RECORDING_STATUS { enabled, options, overlayState }
+      ▼
+locator-overlay/index.ts: store.initial = overlayState      — before the CustomEvent, so the panel reads it at mount
+```
+
+`overlayState` is not forwarded in the `RECORDING_STATUS` CustomEvent detail: Firefox's `cloneInto()` leaves nested objects opaque to the overlay, so `OverlayApp` reads `store.initial` instead.
+
+The event log is fed by `USER_ACTION` CustomEvents on the top-frame `window`. State lives on the `BrowserRecorder` instance, so it starts empty for each dashboard connection.
 
 ## Pick Mode (Hover Recording)
 
