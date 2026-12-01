@@ -164,6 +164,7 @@ export default class BrowserRecorder extends Recorder {
         });
       } catch (err) {
         console.error(err);
+        return;
       }
     } else {
       try {
