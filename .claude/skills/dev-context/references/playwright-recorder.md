@@ -82,7 +82,7 @@ Registered via `Runtime.addBinding`. The injected script calls `window.__pw_over
 interface ActionInContext {
   frame: { pageGuid: string; pageAlias: string; framePath: string[] };
   action: {
-    name: 'click' | 'fill' | 'check' | 'uncheck' | 'selectOption' | 'navigate';
+    name: 'click' | 'fill' | 'check' | 'uncheck' | 'select' | 'navigate';
     selector?: string;   // Playwright internal selector
     url?: string;        // for navigate
     text?: string;       // for fill
