@@ -15,7 +15,6 @@ BrowserRecorder (background)
       │ injectForegroundScripts   → locator-overlay/index.js (ISOLATED, allFrames, on navigation)
       ▼
 locatorRecorder.js (each frame, MAIN world)
-      │ exposes window.__loadster_generateLocator(el) → rawSelector
       │ on click/dblclick/change/select/submit:
       │   • createSelectorGenerator(window, { testIdAttributeName }) → generateSelector
       │   • buildFramePath() from locator-shared/userAction.ts
@@ -49,14 +48,14 @@ USER_ACTION CustomEvent (action: 'hover') → port → background → dashboard
 | `src/background/BrowserRecorder.ts` | Background recorder class |
 | `src/background/Recorder.ts` | Base class — port/tabIds/options/title-blink/PING-PONG |
 | `src/background/background.ts` | Factory: `RecorderType.BROWSER` → `new BrowserRecorder(port)` |
-| `src/content/locatorRecorder.js` | MAIN-world recorder, all frames; exposes `window.__loadster_generateLocator` |
+| `src/content/locatorRecorder.js` | MAIN-world recorder, all frames |
 | `src/content/locator-overlay/index.ts` | ISOLATED-world port bridge + overlay mount; Vue overlay on top frame only |
 | `src/content/locator-overlay/OverlayApp.vue` | Root overlay component; record/pick modes |
 | `src/content/locator-overlay/types.ts` | `Mode = 'record' \| 'pick'`; `loadsterContentLoaded`/`__loadster_destroyOverlay` window declarations |
 | `src/content/locator-shared/injectedScriptFactory.ts` | `createSelectorGenerator(win, opts)` — wraps Playwright `InjectedScript` |
 | `src/content/locator-shared/userAction.ts` | `dispatchUserAction`, `buildFramePath`, `TEST_ID_ATTRIBUTE_NAME` |
 | `src/content/locator-shared/selectorAdapter.ts` | `adaptSelector()` + `includeElementAttributes()`; Playwright selector string → `ElementLocatorSpec[]` |
-| `src/content/locator-shared/globals.d.ts` | MAIN-world window flag types (`loadsterLocatorRecorderLoaded`, `__loadster_generateLocator`) |
+| `src/content/locator-shared/globals.d.ts` | MAIN-world window flag types (`loadsterLocatorRecorderLoaded`) |
 | `src/content/overlay-shared/shadowMount.ts` | `mountShadowOverlay({ rootComponent, provides })` — shadow host + closed shadow root + Vue app; provides `'overlayHost'` |
 | `src/content/overlay-shared/persistence.ts` | `PersistedOverlayState`, `OverlayStateStore`, `mergeOverlayState()`, `MAX_OVERLAY_EVENTS`, `capOverlayEvents()` (also applied in the page before each patch), `OVERLAY_STATE_BINDING`, `OVERLAY_RESTORE_BINDING` — see [Overlay State](#overlay-state) |
 | `src/content/overlay-shared/selector.ts` | `stripInternalSelector()` — raw Playwright selector → display text for the event log |
@@ -92,7 +91,7 @@ Both use `excludeMatches: ['*://localhost/*', 'https://loadster.com/*', 'https:/
 
 ## Why Two Content Scripts?
 
-DOM event listeners and `window.__loadster_generateLocator` must run in the **MAIN world** to access the real page DOM. ISOLATED-world scripts can't access MAIN-world globals but do have `browser.runtime.connect()` — so `locator-overlay/index.ts` acts as the port relay and mounts the Vue overlay.
+DOM event listeners must run in the **MAIN world** to access the real page DOM. ISOLATED-world scripts can't access MAIN-world globals but do have `browser.runtime.connect()` — so `locator-overlay/index.ts` acts as the port relay and mounts the Vue overlay.
 
 ## Port Bridge (overlay module)
 
@@ -120,8 +119,7 @@ On injection, `locator-overlay/index.ts` calls `connect()`:
 **Activation:** On the first `RECORDING_STATUS` CustomEvent with `enabled: true`:
 
 1. Creates `generateSelector = createSelectorGenerator(window, { testIdAttributeName: TEST_ID_ATTRIBUTE_NAME })` from `locator-shared/injectedScriptFactory.ts`.
-2. Exposes `window.__loadster_generateLocator(el)` — used by child frames when building their frame path.
-3. Attaches listeners for `EVENTS = ['click', 'dblclick', 'change', 'select', 'submit']`.
+2. Attaches listeners for `EVENTS = ['click', 'dblclick', 'change', 'select', 'submit']`.
 
 The `initialized` flag prevents duplicate listener registration if recording is stopped and re-enabled.
 
@@ -223,11 +221,11 @@ In `pick` mode, `OverlayApp.vue` intercepts mouse events at the document level (
 
 ## Frame Support
 
-`locatorRecorder.js` runs in all frames (`allFrames: true`). Each frame exposes its own `window.__loadster_generateLocator`.
+`locatorRecorder.js` runs in all frames (`allFrames: true`).
 
 When `recordEvent` fires inside an iframe, `buildFramePath()` from `locator-shared/userAction.ts` walks up the frame hierarchy:
-- For each step, calls `parent.__loadster_generateLocator(frameElement)` to get the iframe's selector
-- Stops if `cur.frameElement` is `null` (cross-origin boundary) or the parent lacks the locator helper
+- For each step, generates the iframe's selector with a selector generator created on the parent window
+- Stops if `cur.frameElement` is `null` (cross-origin boundary) or the generator throws
 - Returns the path reversed to top→child order
 
 `dispatchUserAction` flattens the frame path in front of the element's locator chain:
@@ -249,6 +247,8 @@ locators = [...framePath.flat(), ...adaptSelector(raw.selector)]
 | `frameType === 'sub_frame'` | `injectSubFrameScript(tabId, frameId)` — injects into that single sub-frame only |
 | `transitionType === 'typed'` | Records a `navigate` browser event |
 | `transitionType === 'link'` + `forward_back` qualifier | Records a `navigate` browser event |
+
+In Firefox, `BrowserRecorder` also listens on `browser.webNavigation.onDOMContentLoaded` and injects the overlay into each sub-frame of a tracked tab, because a frame whose navigation has just committed does not get it yet.
 
 `injectForegroundScripts` also sends a `RECORDING_TRACKING` message (`type: 'inject-content-script'`) to the dashboard.
 
@@ -294,7 +294,6 @@ Each user interaction produces this payload inside `USER_ACTION` (built by `disp
 | Flag | World | Set by | Purpose |
 |---|---|---|---|
 | `loadsterLocatorRecorderLoaded` | MAIN | `locatorRecorder.js` | Prevents double-initialization |
-| `__loadster_generateLocator(el)` | MAIN | `locatorRecorder.js` | Cross-frame iframe locator helper |
 | `loadsterContentLoaded` | ISOLATED | `locator-overlay/index.ts` | Prevents double-injection of bridge+overlay |
 | `__loadster_destroyOverlay()` | ISOLATED | `locator-overlay/index.ts` | Explicit teardown (top frame only) |
 

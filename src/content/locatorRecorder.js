@@ -22,14 +22,6 @@ if (!window.loadsterLocatorRecorderLoaded) {
     if (enabled && !initialized) {
       generateSelector = createSelectorGenerator(window, { testIdAttributeName: TEST_ID_ATTRIBUTE_NAME });
 
-      window.__loadster_generateLocator = (el) => {
-        try {
-          return generateSelector(el, { testIdAttributeName: TEST_ID_ATTRIBUTE_NAME }).selector;
-        } catch {
-          return null;
-        }
-      };
-
       EVENTS.forEach(type => window.addEventListener(type, recordEvent));
       initialized = true;
     }
