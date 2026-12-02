@@ -19,7 +19,9 @@ browser.runtime.onConnect.addListener((port) => {
     activeRecorder = new BrowserRecorder(port);
   } else if (RecorderType.HTTP === config.recorderType) {
     activeRecorder = new HttpRecorder(port);
-  } else if (RecorderType.PLAYWRIGHT === config.recorderType) {
+    // eslint-disable-next-line no-undef
+  } else if (__BROWSER__ === 'chrome' && RecorderType.PLAYWRIGHT === config.recorderType) {
+    // Chrome-only: it needs the debugger API. The check also keeps it out of the Firefox bundle.
     activeRecorder = new PlaywrightRecorder(port);
   }
   console.log({ activeRecorder });
