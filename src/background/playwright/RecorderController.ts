@@ -65,6 +65,8 @@ export default class RecorderController extends EventEmitter {
   private readonly generator = new JavaScriptLanguageGenerator(/* isPlaywrightTest */ true);
   private readonly langOptions = { browserName: 'chromium' as const, contextOptions: {} };
   private bound = false;
+  /** Main-world execution contexts of the tab's frames. */
+  private readonly contextIds = new Set<number>();
 
   constructor(
     tabId: number,
@@ -90,6 +92,11 @@ export default class RecorderController extends EventEmitter {
   async start(): Promise<void> {
     await chrome.debugger.attach({ tabId: this.tabId }, '1.3');
 
+    // Runtime.enable reports the existing execution contexts, so the listener is added before it.
+    chrome.debugger.onEvent.addListener(this.onDebuggerEvent);
+    chrome.debugger.onDetach.addListener(this.onDebuggerDetach);
+    this.bound = true;
+
     // Runtime.enable is required so the inspector tracks execution contexts;
     // without it Runtime.addBinding has no contexts to bind into and
     // Runtime.bindingCalled events are never dispatched.
@@ -110,16 +117,12 @@ export default class RecorderController extends EventEmitter {
     // Enable Page domain for navigation events
     await chrome.debugger.sendCommand({ tabId: this.tabId }, 'Page.enable');
 
-    chrome.debugger.onEvent.addListener(this.onDebuggerEvent);
-    chrome.debugger.onDetach.addListener(this.onDebuggerDetach);
-    this.bound = true;
-
     // Persist across navigations
     await chrome.debugger.sendCommand({ tabId: this.tabId }, 'Page.addScriptToEvaluateOnNewDocument', {
       source: INJECTION_SCRIPT,
     });
 
-    // Also inject into the already-loaded page
+    // Also inject into the already-loaded page and its frames
     await this.injectNow();
 
     // If the page finished loading before we attached CDP, Page.frameNavigated won't fire
@@ -157,12 +160,13 @@ export default class RecorderController extends EventEmitter {
   }
 
   private async injectNow(): Promise<void> {
-    await chrome.debugger
+    await Promise.all([...this.contextIds].map(contextId => chrome.debugger
       .sendCommand({ tabId: this.tabId }, 'Runtime.evaluate', {
         expression: INJECTION_SCRIPT,
         includeCommandLineAPI: false,
+        contextId,
       })
-      .catch(() => {});
+      .catch(() => {})));
   }
 
   /** Answers a restore request in the execution context that made it. */
@@ -195,7 +199,14 @@ export default class RecorderController extends EventEmitter {
   ) => {
     if (debuggee.tabId !== this.tabId) return;
 
-    if (method === 'Runtime.bindingCalled') {
+    if (method === 'Runtime.executionContextCreated') {
+      const context = params?.context as { id: number; auxData?: { isDefault?: boolean } };
+      if (context.auxData?.isDefault) this.contextIds.add(context.id);
+    } else if (method === 'Runtime.executionContextDestroyed') {
+      this.contextIds.delete(params?.executionContextId as number);
+    } else if (method === 'Runtime.executionContextsCleared') {
+      this.contextIds.clear();
+    } else if (method === 'Runtime.bindingCalled') {
       if (params?.name === OVERLAY_BINDING) {
         try {
           const action = JSON.parse(params.payload as string) as Record<string, unknown>;

@@ -272,9 +272,9 @@ Events recorded before the answer arrives are appended after the restored ones; 
 
 ### start()
 
-1. `chrome.debugger.attach`, `Runtime.enable`, `Runtime.addBinding` for `OVERLAY_BINDING`, `OVERLAY_STATE_BINDING` and `OVERLAY_RESTORE_BINDING`, `Page.enable`.
-2. Registers `onDebuggerEvent` + `onDebuggerDetach` listeners; sets `this.bound = true`.
-3. `Page.addScriptToEvaluateOnNewDocument(INJECTION_SCRIPT)` + `injectNow()` (Runtime.evaluate into current page).
+1. `chrome.debugger.attach`, then registers `onDebuggerEvent` + `onDebuggerDetach` listeners and sets `this.bound = true`.
+2. `Runtime.enable` (reports the existing execution contexts), `Runtime.addBinding` for `OVERLAY_BINDING`, `OVERLAY_STATE_BINDING` and `OVERLAY_RESTORE_BINDING`, `Page.enable`.
+3. `Page.addScriptToEvaluateOnNewDocument(INJECTION_SCRIPT)` + `injectNow()` (Runtime.evaluate into the main-world context of every frame already loaded).
 4. **Initial URL handling:** reads `document.readyState`; if `complete` or `interactive`, synthesises a `navigate` action for the initial URL (since `Page.frameNavigated` won't fire retroactively after CDP attaches).
 
 ### Debugger Detach Handling
@@ -305,5 +305,4 @@ Included in the CDP binding payload as `framePath: string[]`. `handleRecordedAct
 ## Known Limitations and TODOs
 
 - Cross-origin iframe recording: framePath cannot be computed; actions fall back to main-frame attribution.
-- Pre-existing iframes at recording start: `injectNow()` only evaluates in the main frame; already-loaded iframes don't get the overlay.
 - Use original RecorderTypes and remove `recorderTypes.ts` — internal types are not exported from `playwright-core` npm package.
