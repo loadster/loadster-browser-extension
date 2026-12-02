@@ -220,13 +220,13 @@ type Mode = 'record' | 'assertVisible' | 'assertText' | 'assertValue';
 
 `chrome.debugger.detach()` does **not** remove injected DOM nodes. Two cleanup paths exist:
 
-**Normal stop:** `RecorderController.stop()` calls `window.__pw_destroyOverlay()` via `Runtime.evaluate` while CDP is still alive.
+**Normal stop:** `RecorderController.stop()` calls `window.__pw_destroyOverlay()` via `Runtime.evaluate` in every tracked main-world context while CDP is still alive. Each frame mounts its own overlay.
 
 **External detach fallback:** When `this.bound` is already `false` (debugger detached externally), `PlaywrightRecorder.stopAndCleanup()` runs:
 
 ```typescript
 chrome.scripting.executeScript({
-  target: { tabId },
+  target: { tabId, allFrames: true },
   world: 'MAIN',  // required — overlay was injected via CDP into the MAIN world
   func: () => { if (typeof window.__pw_destroyOverlay === 'function') window.__pw_destroyOverlay(); },
 }).catch(() => {});

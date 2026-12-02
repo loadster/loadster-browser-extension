@@ -147,10 +147,13 @@ export default class RecorderController extends EventEmitter {
       this.bound = false;
 
       // Remove the overlay from all frames before detaching
-      await chrome.debugger.sendCommand({ tabId: this.tabId }, 'Runtime.evaluate', {
-        expression: 'if (typeof window.__pw_destroyOverlay === "function") window.__pw_destroyOverlay();',
-        includeCommandLineAPI: false,
-      }).catch(() => {});
+      await Promise.all([...this.contextIds].map(contextId => chrome.debugger
+        .sendCommand({ tabId: this.tabId }, 'Runtime.evaluate', {
+          expression: 'if (typeof window.__pw_destroyOverlay === "function") window.__pw_destroyOverlay();',
+          includeCommandLineAPI: false,
+          contextId,
+        })
+        .catch(() => {})));
     }
     await chrome.debugger.detach({ tabId: this.tabId }).catch(() => {});
   }
