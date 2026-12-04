@@ -232,7 +232,7 @@ onMounted(() => {
       } else if (tag === 'SELECT') {
         const selectEl = el as unknown as HTMLSelectElement;
         const opts = Array.from(selectEl.selectedOptions || []);
-        sendAction({ name: 'selectOption', selector, options: opts.map((o) => ({ value: o.value })), signals: [] });
+        sendAction({ name: 'select', selector, options: opts.map((o) => o.value), signals: [] });
       } else {
         sendAction({ name: 'fill', selector, text: el.value || '', signals: [] });
       }

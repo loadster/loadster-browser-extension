@@ -82,7 +82,7 @@ Registered via `Runtime.addBinding`. The injected script calls `window.__pw_over
 interface ActionInContext {
   frame: { pageGuid: string; pageAlias: string; framePath: string[] };
   action: {
-    name: 'click' | 'fill' | 'check' | 'uncheck' | 'selectOption' | 'navigate';
+    name: 'click' | 'fill' | 'check' | 'uncheck' | 'select' | 'navigate';
     selector?: string;   // Playwright internal selector
     url?: string;        // for navigate
     text?: string;       // for fill
@@ -220,13 +220,13 @@ type Mode = 'record' | 'assertVisible' | 'assertText' | 'assertValue';
 
 `chrome.debugger.detach()` does **not** remove injected DOM nodes. Two cleanup paths exist:
 
-**Normal stop:** `RecorderController.stop()` calls `window.__pw_destroyOverlay()` via `Runtime.evaluate` while CDP is still alive.
+**Normal stop:** `RecorderController.stop()` calls `window.__pw_destroyOverlay()` via `Runtime.evaluate` in every tracked main-world context while CDP is still alive. Each frame mounts its own overlay.
 
 **External detach fallback:** When `this.bound` is already `false` (debugger detached externally), `PlaywrightRecorder.stopAndCleanup()` runs:
 
 ```typescript
 chrome.scripting.executeScript({
-  target: { tabId },
+  target: { tabId, allFrames: true },
   world: 'MAIN',  // required — overlay was injected via CDP into the MAIN world
   func: () => { if (typeof window.__pw_destroyOverlay === 'function') window.__pw_destroyOverlay(); },
 }).catch(() => {});
@@ -272,9 +272,9 @@ Events recorded before the answer arrives are appended after the restored ones; 
 
 ### start()
 
-1. `chrome.debugger.attach`, `Runtime.enable`, `Runtime.addBinding` for `OVERLAY_BINDING`, `OVERLAY_STATE_BINDING` and `OVERLAY_RESTORE_BINDING`, `Page.enable`.
-2. Registers `onDebuggerEvent` + `onDebuggerDetach` listeners; sets `this.bound = true`.
-3. `Page.addScriptToEvaluateOnNewDocument(INJECTION_SCRIPT)` + `injectNow()` (Runtime.evaluate into current page).
+1. `chrome.debugger.attach`, then registers `onDebuggerEvent` + `onDebuggerDetach` listeners and sets `this.bound = true`.
+2. `Runtime.enable` (reports the existing execution contexts), `Runtime.addBinding` for `OVERLAY_BINDING`, `OVERLAY_STATE_BINDING` and `OVERLAY_RESTORE_BINDING`, `Page.enable`.
+3. `Page.addScriptToEvaluateOnNewDocument(INJECTION_SCRIPT)` + `injectNow()` (Runtime.evaluate into the main-world context of every frame already loaded).
 4. **Initial URL handling:** reads `document.readyState`; if `complete` or `interactive`, synthesises a `navigate` action for the initial URL (since `Page.frameNavigated` won't fire retroactively after CDP attaches).
 
 ### Debugger Detach Handling
@@ -305,5 +305,4 @@ Included in the CDP binding payload as `framePath: string[]`. `handleRecordedAct
 ## Known Limitations and TODOs
 
 - Cross-origin iframe recording: framePath cannot be computed; actions fall back to main-frame attribution.
-- Pre-existing iframes at recording start: `injectNow()` only evaluates in the main frame; already-loaded iframes don't get the overlay.
 - Use original RecorderTypes and remove `recorderTypes.ts` — internal types are not exported from `playwright-core` npm package.

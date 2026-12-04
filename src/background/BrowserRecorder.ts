@@ -10,6 +10,7 @@ const { ENDPOINT_PAGE_CONNECT, NAVIGATE_URL, RECORDING_STATUS, RECORDING_EVENTS,
 export default class BrowserRecorder extends Recorder {
   pageContentScriptId = 'loadster-locator-recorder';
   private overlayState: PersistedOverlayState = {};
+  private boundSubFrameLoaded = this.subFrameLoaded.bind(this);
 
   static async cleanupStaleScripts() {
     if (browser.runtime.getManifest().manifest_version === 3) {
@@ -43,6 +44,11 @@ export default class BrowserRecorder extends Recorder {
     });
 
     browser.webNavigation.onCommitted.addListener(this.navigationCommitted.bind(this));
+    // In Firefox a frame whose navigation has just committed does not get the overlay yet.
+    // eslint-disable-next-line no-undef
+    if (__BROWSER__ === 'firefox') {
+      browser.webNavigation.onDOMContentLoaded.addListener(this.boundSubFrameLoaded);
+    }
     this.registerPageContentScripts().then(() => {});
 
     browser.runtime.onConnect.addListener(async (port) => {
@@ -137,6 +143,7 @@ export default class BrowserRecorder extends Recorder {
     super.stopAndCleanup();
 
     browser.webNavigation.onCommitted.removeListener(this.navigationCommitted);
+    browser.webNavigation.onDOMContentLoaded.removeListener(this.boundSubFrameLoaded);
 
     this.tabIds.forEach(() => this.updateWindowsRecordingStatus());
 
@@ -213,6 +220,12 @@ export default class BrowserRecorder extends Recorder {
         [generateId(event.action)]: event
       }
     });
+  }
+
+  async subFrameLoaded({ tabId, frameId }: browser.WebNavigation.OnDOMContentLoadedDetailsType) {
+    if (frameId !== 0 && this.tabIds.has(tabId)) {
+      await this.injectSubFrameScript(tabId, frameId);
+    }
   }
 
   async navigationCommitted(details: browser.WebNavigation.OnCommittedDetailsType & { frameType?: string }) {

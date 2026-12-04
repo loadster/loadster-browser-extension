@@ -40,7 +40,7 @@ export default class PlaywrightRecorder extends Recorder {
     // Fallback: destroy overlay via chrome.scripting when CDP is unavailable (e.g. external debugger detach)
     for (const tabId of tabIds) {
       chrome.scripting.executeScript({
-        target: { tabId },
+        target: { tabId, allFrames: true },
         world: 'MAIN',
         func: () => {
           if (typeof window.__pw_destroyOverlay === 'function') window.__pw_destroyOverlay();

@@ -1,5 +1,6 @@
 import { createMessage } from '../../utils/messagingUtils';
 import { BrowserElementActionEventData, ElementLocatorSpec, RecorderMessageType } from '../../../index';
+import { createSelectorGenerator } from './injectedScriptFactory';
 import { adaptSelector, includeElementAttributes } from './selectorAdapter';
 
 export const TEST_ID_ATTRIBUTE_NAME = 'data-testid';
@@ -59,15 +60,20 @@ export function buildFramePath(): FramePath {
 
   while (cur !== cur.top) {
     const frameEl = cur.frameElement;
-    const parent = cur.parent as Window & { __loadster_generateLocator?: (el: Element) => string | null };
+    const parent = cur.parent as Window & typeof globalThis;
 
-    if (!frameEl || typeof parent.__loadster_generateLocator !== 'function') break;
+    if (!frameEl) break;
 
-    const sel = parent.__loadster_generateLocator(frameEl);
+    // Generated in this frame: Firefox content scripts do not see what the parent frame's script sets on its window.
+    try {
+      const options = { testIdAttributeName: TEST_ID_ATTRIBUTE_NAME };
+      const { selector } = createSelectorGenerator(parent, options)(frameEl, options);
 
-    if (!sel) break;
+      path.push([{ method: 'frameLocator', selector }]);
+    } catch {
+      break;
+    }
 
-    path.push([{ method: 'frameLocator', selector: sel }]);
     cur = parent;
   }
 
