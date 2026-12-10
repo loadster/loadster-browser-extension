@@ -16,6 +16,7 @@ import EventLog from '../overlay-shared/components/EventLog.vue';
 import type { ModeDef, RecordedEvent } from '../overlay-shared/types';
 import { stripInternalSelector } from '../overlay-shared/selector';
 import { capOverlayEvents, type OverlayStateStore } from '../overlay-shared/persistence';
+import { postMessageTargetOrigin } from './postTargetOrigin';
 
 const MODES: ModeDef[] = [
   { id: 'record', label: 'Record' },
@@ -66,10 +67,11 @@ storeRestored.then(() => {
 });
 
 // Same-origin frames have a readable location. Cross-origin frames throw, and
-// the message still has to be delivered, so the target stays '*' there.
+// an opaque origin is the string 'null', which postMessage rejects. The
+// message still has to be delivered, so the target stays '*' in both cases.
 function postTargetOrigin(win: Window): string {
   try {
-    return win.location.origin;
+    return postMessageTargetOrigin(win.location.origin);
   } catch {
     return '*';
   }

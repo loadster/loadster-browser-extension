@@ -10,6 +10,8 @@ activity (only when recording is enabled).
 It then collates the browser events into a test script that you can then edit and play back.
 Once you're satisfied with your script, use it in Loadster for load testing or site monitoring.
 
+Production builds (`npm run build`) only bridge to https://loadster.com and https://loadster.app. Local dashboard development needs the `npm run dev` (or `npm run dev:firefox`) build.
+
 To learn more about Loadster, check out [Loadster](https://loadster.com).
 
 ## About this project
