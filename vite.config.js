@@ -2,6 +2,7 @@ import { defineConfig } from 'vite';
 import webExtension, { readJsonFile } from 'vite-plugin-web-extension';
 import { spawn } from 'child_process';
 import path from 'path';
+import { bridgeMatchPatterns } from './src/utils/bridgeOrigins.ts';
 
 /**
  * Builds the locator overlay (Vue 3 + Shadow DOM) for each target.
@@ -94,38 +95,49 @@ function overlayBuildPlugin() {
 
 const target = process.env.TARGET || 'chrome';
 
-export default defineConfig({
-  resolve: {
-    alias: { events: 'events' },
-  },
-  define: {
-    __BROWSER__: JSON.stringify(target),
-  },
-  build: {
-    outDir: `dist/${target}`,
-    emptyOutDir: true,
-    sourcemap: true,
-  },
-  plugins: [
-    overlayBuildPlugin(),
-    locatorOverlayBuildPlugin(target),
-    webExtension({
-      verbose: true,
-      browser: target, manifest: () => {
-        // Use `readJsonFile` instead of import/require to avoid caching during rebuild.
-        const pkg = readJsonFile('package.json');
-        const template = readJsonFile(target === 'chrome' ? './src/manifest.chrome.json' : './src/manifest.firefox.json');
+export default defineConfig(({ mode }) => {
+  // Same split Vite uses for import.meta.env.DEV: true for `vite dev`, false for `vite build`.
+  const includeLocalhost = mode !== 'production';
 
-        return {
-          ...template,
-          version: pkg.version,
-          name: 'Loadster Recorder Extension',
-          description: pkg.description,
-        };
-      },
-      additionalInputs: [
-        'src/content/locatorRecorder.js',
-      ]
-    })
-  ],
+  return {
+    resolve: {
+      alias: { events: 'events' },
+    },
+    define: {
+      __BROWSER__: JSON.stringify(target),
+    },
+    build: {
+      outDir: `dist/${target}`,
+      emptyOutDir: true,
+      sourcemap: true,
+    },
+    plugins: [
+      overlayBuildPlugin(),
+      locatorOverlayBuildPlugin(target),
+      webExtension({
+        verbose: true,
+        browser: target, manifest: () => {
+          // Use `readJsonFile` instead of import/require to avoid caching during rebuild.
+          const pkg = readJsonFile('package.json');
+          const template = readJsonFile(target === 'chrome' ? './src/manifest.chrome.json' : './src/manifest.firefox.json');
+          const content_scripts = template.content_scripts.map((script) => {
+            const bridge = (script.js ?? []).some((file) => String(file).includes('loadsterBridge'));
+            if (!bridge) return script;
+            return { ...script, matches: bridgeMatchPatterns(includeLocalhost) };
+          });
+
+          return {
+            ...template,
+            content_scripts,
+            version: pkg.version,
+            name: 'Loadster Recorder Extension',
+            description: pkg.description,
+          };
+        },
+        additionalInputs: [
+          'src/content/locatorRecorder.js',
+        ]
+      })
+    ],
+  };
 });
