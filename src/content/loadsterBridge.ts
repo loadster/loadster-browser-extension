@@ -9,10 +9,18 @@
 
 import browser from 'webextension-polyfill';
 import { createMessage } from '../utils/messagingUtils.js';
+import { bridgeEventOrigin, isAllowedBridgeOrigin } from '../utils/bridgeOrigins.js';
 import { RecorderMessageType, BridgeEvent, RecorderType, type LoadsterPortMessage } from '../../index';
 
 const { RECORDING_EVENTS, RECORDING_STOP, RECORDING_TRACKING } = RecorderMessageType;
 const { PONG } = BridgeEvent;
+
+// True for `vite dev`, false for production `vite build` (Vite's import.meta.env.DEV).
+const allowLocalhost = import.meta.env.DEV;
+
+function acceptsBridgeEvent(event: Event): boolean {
+  return isAllowedBridgeOrigin(bridgeEventOrigin(event, window.location.origin), allowLocalhost);
+}
 
 console.log('loadsterBridge.js injected');
 
@@ -45,11 +53,16 @@ function configurePort(recorderType: RecorderType) {
   }
 
   // From Loadster script to background
-  function onBridgeMessage(event: CustomEvent<{ type: string; [key: string]: unknown }>) {
-    sendMessageToBackground(event.detail.type, event.detail);
+  function onBridgeMessage(event: Event) {
+    if (!acceptsBridgeEvent(event)) return;
+
+    const detail = (event as CustomEvent<{ type: string; [key: string]: unknown }>).detail;
+    sendMessageToBackground(detail.type, detail);
   }
 
-  function onBridgeStop() {
+  function onBridgeStop(event: Event) {
+    if (!acceptsBridgeEvent(event)) return;
+
     sendMessageToBackground(RECORDING_STOP, {});
 
     clearListeners();
@@ -70,6 +83,12 @@ function configurePort(recorderType: RecorderType) {
   port.onDisconnect.addListener(() => window.dispatchEvent(new CustomEvent(BridgeEvent.DISCONNECTED)));
 }
 
-window.addEventListener(BridgeEvent.CONNECT, (event: Event) => configurePort((event as CustomEvent<{ name: RecorderType }>).detail.name));
+if (isAllowedBridgeOrigin(window.location.origin, allowLocalhost)) {
+  window.addEventListener(BridgeEvent.CONNECT, (event: Event) => {
+    if (!acceptsBridgeEvent(event)) return;
 
-window.dispatchEvent(new CustomEvent(BridgeEvent.READY));
+    configurePort((event as CustomEvent<{ name: RecorderType }>).detail.name);
+  });
+
+  window.dispatchEvent(new CustomEvent(BridgeEvent.READY));
+}

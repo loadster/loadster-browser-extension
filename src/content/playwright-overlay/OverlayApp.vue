@@ -65,11 +65,21 @@ storeRestored.then(() => {
   if (recordedBeforeRestore.length > 0) store.patch({ events: recordedEvents.value });
 });
 
+// Same-origin frames have a readable location. Cross-origin frames throw, and
+// the message still has to be delivered, so the target stays '*' there.
+function postTargetOrigin(win: Window): string {
+  try {
+    return win.location.origin;
+  } catch {
+    return '*';
+  }
+}
+
 function pushEvent(action: string, selector: string): void {
   if (isTopFrame) {
     appendEvent(action, selector);
-  } else {
-    window.top?.postMessage({ __pw_recorder_event: { action, selector } }, '*');
+  } else if (window.top) {
+    window.top.postMessage({ __pw_recorder_event: { action, selector } }, postTargetOrigin(window.top));
   }
 }
 
@@ -100,8 +110,9 @@ if (isTopFrame) {
 function broadcastMode(win: Window, mode: Mode): void {
   for (let i = 0; i < win.frames.length; i++) {
     try {
-      win.frames[i].postMessage({ __pw_recorder_mode: mode }, '*');
-      broadcastMode(win.frames[i], mode);
+      const frame = win.frames[i];
+      frame.postMessage({ __pw_recorder_mode: mode }, postTargetOrigin(frame));
+      broadcastMode(frame, mode);
     } catch {
       // sandboxed or cross-origin frame that disallows postMessage
     }

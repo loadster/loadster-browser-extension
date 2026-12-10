@@ -32,11 +32,8 @@
   "content_scripts": [
     {
       "matches": [
-        "*://localhost/*",
         "https://loadster.com/*",
-        "https://loadster.app/*",
-        "https://*.loadster.com/*",
-        "https://*.loadster.app/*"
+        "https://loadster.app/*"
       ],
       "js": [
         "src/content/loadsterBridge.ts"
