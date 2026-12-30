@@ -9,6 +9,9 @@ const { NAVIGATE_URL, RECORDING_EVENTS } = RecorderMessageType;
 // eslint-disable-next-line no-undef
 const isFirefox = __BROWSER__ === 'firefox';
 
+// The browser reuses the request ID for the follow-up request after any of these.
+const REDIRECT_STATUS_CODES = [301, 302, 303, 307, 308];
+
 export default class HttpRecorder extends Recorder {
   requests: Record<string, Record<string, unknown>> = {};  // Requests are stored here until they are uploaded
 
@@ -120,7 +123,7 @@ export default class HttpRecorder extends Recorder {
   headersReceived = async (info: WebRequest.OnHeadersReceivedDetailsType) => {
     await this.requestUpdated(info);
 
-    if (info.statusCode === 301 || info.statusCode === 302) {
+    if (REDIRECT_STATUS_CODES.includes(info.statusCode)) {
       await this.requestRedirected(info);
     }
   };
